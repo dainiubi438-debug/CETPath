@@ -206,7 +206,6 @@ npm run dev
 | 压缩包 | 解压路径 | 内容说明 |
 | --- | --- | --- |
 | `cetpath-papers.tar.gz` | `public/papers/` | 137 套完整试卷（四级 68 套、六级 68 套、考研英语一 1 套，含原版 PDF、题目 JSON、解析、译文与长难句） |
-| `cetpath-ielts.tar.gz` | `public/ielts/`、`public/dict/books/ielts.json` | 128 套雅思题（剑雅 5–21 A 类 68 套、G 类 56 套、红皮密卷 4 套，含解析）、111 张本地图表及雅思核心词书 |
 | `cetpath-dict.tar.gz` | `public/dict/` | 离线词典（ECDICT）、词根词缀（OpenEtymology）与易混词数据（Lexkite） |
 | `cetpath-audio.tar.gz` | `public/audio/` | 四六级真题听力音频（可选下载；不含单词真人发音，背词默认使用浏览器语音） |
 
@@ -215,7 +214,6 @@ npm run dev
 ```bash
 # 下载压缩包后在项目根目录执行
 tar -xzf cetpath-papers.tar.gz -C public
-tar -xzf cetpath-ielts.tar.gz -C public         # 可选，需要雅思题库时解压
 tar -xzf cetpath-dict.tar.gz -C public
 tar -xzf cetpath-audio.tar.gz -C public         # 可选，需要四六级听力音频时解压
 ```
@@ -304,5 +302,17 @@ docs/           架构设计文档、试卷数据格式规范与宣传截图
 - **社区致谢**：[LINUX DO](https://linux.do) 社区。
 - **开源协议**：本仓库应用源码采用 [MIT License](LICENSE) 开源。
 - **版权与合规声明**：Releases 数据包中的真题原卷、音频与解析版权仍归原权利人所有，仅供个人学习参考，不包含在 MIT 开源授权内；公开部署或二次分发前请取得相应授权。
+
+<div align="right"><a href="#readme-top">↑ 回到顶部</a></div>
+
+## Star 历史
+
+<a href="https://star-history.com/#luohui1/CETPath&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=luohui1/CETPath&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=luohui1/CETPath&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=luohui1/CETPath&type=Date" />
+  </picture>
+</a>
 
 <div align="right"><a href="#readme-top">↑ 回到顶部</a></div>
