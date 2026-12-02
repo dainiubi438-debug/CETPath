@@ -23,6 +23,10 @@ export interface Settings {
   twoUpPages: boolean;
   pinToolbar: boolean; // 矮屏（平板横屏）做题页的工具栏固定显示，往下滑也不收起 // 做题页双页视图（横屏、页面够窄时才生效）
   reviewMode: ReviewMode; // 背单词怎么考：认读 / 拼写 / 听写
+  memoryMethod: MemoryMethod; // 单词秘境的记忆法：传统闪卡 / 瞬猜词尺
+  shutterDailyNew: number; // 瞬猜词尺每天新词数（开始用的前 3 天最多 60）
+  shutterSince: string | null; // 第一次用瞬猜词尺的日期 YYYY-MM-DD
+  shutterTipSeen: boolean; // 看过瞬猜词尺的手势说明
   lastExam: string | null; // 真题、专项页上次选的考试（ExamId）；首页推荐和倒计时默认跟它
   focusBand: FocusBand | null; // 本周重点：词书里的一个词频段，每日新词先从这里出
   // 雅思机考与沉浸式防污染设置（全真模考开考后强制全锁死；下面开关仅控制单项练习和交卷后的复盘）
@@ -40,6 +44,7 @@ export interface PenPreset {
 }
 
 export type ReviewMode = "recognize" | "spell" | "dictation";
+export type MemoryMethod = "flash" | "shutter";
 
 export interface FocusBand {
   bookId: string;
@@ -71,6 +76,10 @@ export const DEFAULT_SETTINGS: Settings = {
   twoUpPages: false,
   pinToolbar: false,
   reviewMode: "recognize",
+  memoryMethod: "flash",
+  shutterDailyNew: 100,
+  shutterSince: null,
+  shutterTipSeen: false,
   focusBand: null,
   lastExam: "cet6",
   ieltsCandidateName: "",

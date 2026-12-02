@@ -12,7 +12,7 @@ import { useMemory } from "@/lib/rootFamilies";
 import { phrasesOf } from "@/lib/phrases";
 import { passesDone, passNames, todayWords } from "@/lib/passes";
 import { LevelMeter, MemoryTree } from "@/components/MemoryTree";
-import { getSettings, setSetting, useSettings, type ReviewMode } from "@/lib/settings";
+import { getSettings, setSetting, useSettings, type MemoryMethod, type ReviewMode } from "@/lib/settings";
 import { speak } from "@/lib/speech";
 import { cn } from "@/lib/utils";
 import { useCachedLiveQuery } from "@/lib/live";
@@ -25,6 +25,9 @@ import { PixelIcon } from "@/components/PixelIcon";
 import { Stamp } from "@/components/paper-ui";
 import { SpellCard } from "@/review/SpellCard";
 import { WordContext } from "@/review/WordContext";
+import { ShutterSession } from "@/review/ShutterSession";
+import { fragileExtra, shutterQuota } from "@/review/shutter";
+import { MethodPicker, ShutterStart } from "@/review/ShutterStart";
 
 const MODES: { value: ReviewMode; label: string }[] = [
   { value: "recognize", label: "认读" },
@@ -75,9 +78,12 @@ interface SessionStats {
   again: number;
 }
 
-function StartScreen({ onStart }: { onStart: () => void }) {
+function StartScreen({ onStart }: { onStart: (method: MemoryMethod) => void }) {
   const settings = useSettings();
-  const counts = useCachedLiveQuery("pending", () => pendingCounts(), [settings.dailyNew, settings.activeBook]);
+  const method = settings.memoryMethod;
+  const daily = method === "shutter" ? shutterQuota(settings) : settings.dailyNew;
+  const counts = useCachedLiveQuery(`pending-${method}`, () => pendingCounts(daily), [daily, settings.activeBook]);
+  const fragile = useLiveQuery(() => (method === "shutter" ? fragileExtra().then((a) => a.length) : 0), [method]) ?? 0;
   const vocabCount = useCachedLiveQuery("vocab-count", () => db.vocab.count());
   const cards = useCachedLiveQuery("cards", () => db.cards.toArray());
   const [books, setBooks] = useState<BookInfo[]>([]);
@@ -96,7 +102,7 @@ function StartScreen({ onStart }: { onStart: () => void }) {
     <div className="space-y-5">
       <WordsTabs />
       <PageHeader
-        title="背单词"
+        title="单词秘境"
         actions={
           <>
             <Link to="/roots">
@@ -110,35 +116,44 @@ function StartScreen({ onStart }: { onStart: () => void }) {
       />
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="card card-raised p-5 lg:p-7">
-          <div className="flex items-end gap-2">
-            <span className="num text-[56px] leading-[0.9] tracking-[-0.02em]">{total}</span>
-            <span className="mb-1 text-[15px] text-[var(--ink-700)]">个词要背</span>
-          </div>
-          <p className="mt-2 text-[14px] text-[var(--ink-500)]">
-            复习 <span className="num text-[var(--ink-700)]">{counts.dueReviews}</span> · 新词 <span className="num text-[var(--ink-700)]">{counts.newLeft}</span>
-            {source && ` · ${source}`}
-            {doneToday > 0 && (
-              <>
-                {" "}
-                · 今天已背 <span className="num text-[var(--ink-700)]">{doneToday}</span>
-              </>
-            )}
-          </p>
-          <div className="mt-6 flex flex-wrap items-center gap-3">
-            {noSource ? (
-              <Link to="/books">
-                <Button variant="primary" size="lg">
-                  <PixelIcon name="books" size={20} accent="none" /> 先选一本词书
-                </Button>
-              </Link>
+          <MethodPicker value={method} onChange={(v) => void setSetting("memoryMethod", v)} />
+          <div className="mt-6 border-t border-[var(--line-soft)] pt-5">
+            {method === "shutter" ? (
+              <ShutterStart total={total + fragile} noSource={noSource} onStart={() => onStart("shutter")} />
             ) : (
               <>
-                <Tip label={settings.reviewMode === "recognize" ? "快捷键：1 不认识 · 2 模糊 · 3 认识 · 空格 下一个 · V 发音" : "回车核对 · 一次拼对算认识，错过算模糊，看答案算不认识"} side="top">
-                  <Button variant="primary" size="lg" onClick={onStart} disabled={total === 0}>
-                    {total === 0 ? "今天的任务完成了" : `开始背（${total}）`}
-                  </Button>
-                </Tip>
-                <Segmented label="复习方式" value={settings.reviewMode} options={MODES} onChange={(v) => void setSetting("reviewMode", v)} />
+                <div className="flex items-end gap-2">
+                  <span className="num text-[56px] leading-[0.9] tracking-[-0.02em]">{total}</span>
+                  <span className="mb-1 text-[15px] text-[var(--ink-700)]">个词要背</span>
+                </div>
+                <p className="mt-2 text-[14px] text-[var(--ink-500)]">
+                  复习 <span className="num text-[var(--ink-700)]">{counts.dueReviews}</span> · 新词 <span className="num text-[var(--ink-700)]">{counts.newLeft}</span>
+                  {source && ` · ${source}`}
+                  {doneToday > 0 && (
+                    <>
+                      {" "}
+                      · 今天已背 <span className="num text-[var(--ink-700)]">{doneToday}</span>
+                    </>
+                  )}
+                </p>
+                <div className="mt-6 flex flex-wrap items-center gap-3">
+                  {noSource ? (
+                    <Link to="/books">
+                      <Button variant="primary" size="lg">
+                        <PixelIcon name="books" size={20} accent="none" /> 先选一本词书
+                      </Button>
+                    </Link>
+                  ) : (
+                    <>
+                      <Tip label={settings.reviewMode === "recognize" ? "快捷键：1 不认识 · 2 模糊 · 3 认识 · 空格 下一个 · V 发音" : "回车核对 · 一次拼对算认识，错过算模糊，看答案算不认识"} side="top">
+                        <Button variant="primary" size="lg" onClick={() => onStart("flash")} disabled={total === 0}>
+                          {total === 0 ? "今天的任务完成了" : `开始背（${total}）`}
+                        </Button>
+                      </Tip>
+                      <Segmented label="复习方式" value={settings.reviewMode} options={MODES} onChange={(v) => void setSetting("reviewMode", v)} />
+                    </>
+                  )}
+                </div>
               </>
             )}
           </div>
@@ -356,6 +371,7 @@ export function ReviewPage() {
   const [started, setStarted] = useState(false);
   // 这一轮怎么考：开始时定下来，中途改设置不影响
   const [mode, setMode] = useState<ReviewMode>("recognize");
+  const [method, setMethod] = useState<MemoryMethod>("flash");
   const spelling = mode !== "recognize";
 
   const item = queue?.[idx];
@@ -448,7 +464,17 @@ export function ReviewPage() {
     return () => removeEventListener("keydown", onKey);
   });
 
-  if (!started) return <StartScreen onStart={() => start(extra)} />;
+  if (!started)
+    return (
+      <StartScreen
+        onStart={(m) => {
+          setMethod(m);
+          if (m === "shutter") setStarted(true);
+          else void start(extra);
+        }}
+      />
+    );
+  if (method === "shutter") return <ShutterSession onExit={() => setStarted(false)} />;
   if (!queue) return <LoadingBlock text="正在准备单词…" />;
   if (!item) {
     return (
