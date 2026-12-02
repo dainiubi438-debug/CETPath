@@ -50,7 +50,7 @@ import { ConfirmDialog, PaperDialog, Tip } from "@/components/overlay";
 import { Button, EmptyState } from "@/components/ui";
 import { prefetchAudio, touchAudio } from "@/lib/audioCache";
 import { warmDict } from "@/lib/dict";
-import { findTrans, loadTrans, sentenceKey, type TransFile, type TransLookup } from "@/lib/trans";
+import { findGloss, findTrans, loadGloss, loadTrans, sentenceKey, type GlossFile, type TransFile, type TransLookup } from "@/lib/trans";
 import { aiTrans, aiTransCached } from "@/lib/sourceZh";
 import { loadSyntax, type SyntaxFile } from "@/lib/syntax";
 import { ExamPage, questionCue, wordNth, wordRect, type Answers, type PageItems, type Timing, type TransLine } from "./PaperPages";
@@ -552,10 +552,14 @@ export function ExamRoom({
   const [sent, setSent] = useState<{ page: number; sid: number; sentence: string; n: number } | null>(null);
   // 句子译文层：undefined 还在取，null 这套没有
   const [transFile, setTransFile] = useState<TransFile | null | undefined>(undefined);
+  const [glossFile, setGlossFile] = useState<GlossFile | null>(null);
+  const senseOf = useCallback((sentence: string, word: string) => findGloss(glossFile, sentence, word), [glossFile]);
   useEffect(() => {
     let live = true;
     setTransFile(undefined);
+    setGlossFile(null);
     void loadTrans(paper.id).then((f) => live && setTransFile(f));
+    void loadGloss(paper.id).then((f) => live && setGlossFile(f));
     return () => {
       live = false;
     };
@@ -2854,6 +2858,7 @@ export function ExamRoom({
             source={{ paperId: paper.id, paperTitle: paper.title }}
             trans={transOne}
             senseTrans={trans}
+            senseOf={senseOf}
             onLookedUp={onLookedUp}
             onClose={closeWord}
             onTransOpen={setCardTrans}

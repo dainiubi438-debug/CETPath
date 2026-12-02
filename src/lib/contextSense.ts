@@ -17,6 +17,12 @@ const cache = new Map<string, ContextSense | null>(
 const pending = new Map<string, Promise<ContextSense | null>>();
 const keyOf = (word: string, sentence: string) => `${word.toLowerCase()}|${sentenceKey(sentence)}`;
 
+/** "vt. 表达" → { pos: "vt.", text: "表达" } */
+export function splitSense(s: string): ContextSense {
+  const m = s.match(POS_RE);
+  return { pos: m?.[1].trim(), text: (m ? s.slice(m[1].length) : s).trim() };
+}
+
 export const glossCached = (word: string, sentence: string) => cache.get(keyOf(word, sentence));
 
 /** 让 AI 看这句话给这个词一个释义（结果存在本机，最多 500 条）；没开通 AI 或出错返回 null */
