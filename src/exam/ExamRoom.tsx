@@ -1596,6 +1596,7 @@ export function ExamRoom({
     if (id) {
       setHit(null);
       setSent(null);
+      setTSent(null);
     }
     setOpenQ(id);
   }, []);
