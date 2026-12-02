@@ -21,7 +21,6 @@ interface Info {
   pos: ReturnType<typeof posOf>;
   roots: RootInfo | null;
   confusable?: Confusable;
-  syllables: string[] | null; // 能按词根拆开的词显示成 sub·press
 }
 
 interface Tally {
@@ -64,8 +63,6 @@ async function loadInfos(items: QueueItem[]): Promise<Map<string, Info>> {
     words.map(async (w, i) => {
       const [entry, roots, conf] = await Promise.all([getEntry(w).catch(() => undefined), getRoots(w), confusablesOf(w).catch(() => [])]);
       const meaning = coreMeaning(entry, own[i]?.meaning) || "（词典里没有）";
-      const parts = roots?.m.map((p) => p[0].replace(/-/g, "")) ?? [];
-      const syllables = w.length >= 6 && parts.length > 1 && parts.every((p) => p.length >= 3) && parts.join("").toLowerCase() === w.toLowerCase() ? parts : null;
       return [
         w,
         {
@@ -75,7 +72,6 @@ async function loadInfos(items: QueueItem[]): Promise<Map<string, Info>> {
           pos: posOf(entry),
           roots,
           confusable: conf[0],
-          syllables,
         },
       ] as const;
     }),
@@ -537,14 +533,7 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
                       className={cn("flex min-w-0 items-baseline gap-1.5 pr-2 text-left", focus ? "text-[var(--ink)]" : "text-[var(--ink-700)]")}
                     >
                       <span className={cn("serif truncate leading-none sm:text-[18px]", q.word.length > 9 ? "text-[15px]" : "text-[17px]", focus ? "font-bold" : "font-semibold")}>
-                        {info?.syllables
-                          ? info.syllables.map((p, k) => (
-                              <span key={k}>
-                                {k > 0 && <span className="px-[1px] text-[var(--ink-300)]">·</span>}
-                                {p}
-                              </span>
-                            ))
-                          : q.word}
+                        {q.word}
                       </span>
                       {q.isNew && s.pass === 1 && <span className="flex-none text-[10px] font-semibold text-[var(--blue)]">新</span>}
                     </button>
