@@ -100,7 +100,7 @@ export function PapersPage() {
           .sort((a, b) => b[0] - a[0])
           .map(([half, ps]) => ({
             half,
-            papers: ps.sort((a, b) => (b.month ?? 0) - (a.month ?? 0) || (a.set ?? 0) - (b.set ?? 0)),
+            papers: ps.sort((a, b) => (b.month ?? 0) - (a.month ?? 0) || (a.set ?? 0) - (b.set ?? 0) || a.exam.localeCompare(b.exam)),
           })),
       }));
   }, [papers]);
