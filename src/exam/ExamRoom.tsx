@@ -1309,7 +1309,10 @@ export function ExamRoom({
       const d = down;
       down = null;
       if (d.multi || gesture.pinching || e.defaultPrevented || toolRef.current === "note") return;
-      if (d.palm || gesture.penDown || Date.now() - gesture.penAt < PALM_MS) return;
+      if (d.palm || gesture.penDown || Date.now() - gesture.penAt < PALM_MS) {
+        gesture.touchLookupAt = Date.now(); // 随后浏览器补发的 click 也不能让单词层查词
+        return;
+      }
       if (performance.now() - d.t > 300 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) return;
       lookupRef.current(e.clientX, e.clientY);
     };
