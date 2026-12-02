@@ -767,6 +767,7 @@ export function ListeningDrillPage() {
                 paperTitle: pack?.paper.title ?? `${targetMeta.short}听力精练`,
               }}
               trans={transLookup}
+              senseTrans={transLookup}
               onLookedUp={() => void bumpDay({ lookups: 1 })}
               onClose={() => setHit(null)}
               onAsk={
