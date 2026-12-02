@@ -53,7 +53,7 @@ import { warmDict } from "@/lib/dict";
 import { findTrans, loadTrans, sentenceKey, type TransFile, type TransLookup } from "@/lib/trans";
 import { aiTrans, aiTransCached } from "@/lib/sourceZh";
 import { loadSyntax, type SyntaxFile } from "@/lib/syntax";
-import { ExamPage, questionCue, wordNth, wordRect, type Answers, type PageItems, type Timing } from "./PaperPages";
+import { ExamPage, questionCue, wordNth, wordRect, type Answers, type PageItems, type Timing, type TransLine } from "./PaperPages";
 import { AnswerBar, barLabel, type BarContent } from "./AnswerBar";
 import { WordCard } from "./WordCard";
 import { ListeningBar, type AnswerLine, type JudgedQs, type ListeningBarHandle } from "./ListeningBar";
@@ -1212,12 +1212,15 @@ export function ExamRoom({
 
   // 译句模式：点卷面上的一句出这句的译文（不查词），右上角「译句」开关
   const [transMode, setTransMode] = useState(false);
+  // 译句模式下点的那一句：译文直接插在卷面上这句下面
+  const [tSent, setTSent] = useState<{ page: number; sid: number; sentence: string } | null>(null);
   const transRef = useRef(transMode);
   transRef.current = transMode;
   // 换成笔记工具时收起查词、译句和选项
   useEffect(() => {
     if (tool === "select") return;
     setTransMode(false);
+    setTSent(null);
     setHit(null);
     setSent(null);
     setOpenQ(null);
@@ -1229,12 +1232,12 @@ export function ExamRoom({
       if (!pages) return;
       if (transRef.current) {
         gesture.touchLookupAt = Date.now();
-        if (!sentenceRef.current(cx, cy)) setSent(null);
+        if (!sentenceRef.current(cx, cy)) setTSent(null);
         return;
       }
       const top = document.elementFromPoint(cx, cy);
       // 点在题号、便签、弹出框、查找条、答题条这些控件上，交给它们自己
-      if (!top || top.closest("button, a, input, textarea, select, [role=dialog], [role=search], [data-answer-bar], [data-word-card], [data-choice-strip], .gr-pop, nav")) return;
+      if (!top || top.closest("button, a, input, textarea, select, [role=dialog], [role=search], [data-answer-bar], [data-word-card], [data-choice-strip], [data-inline-trans], .gr-pop, nav")) return;
       for (let n = firstPage; n <= lastPage; n++) {
         const el = document.getElementById(`pdf-page-${n}`);
         const r = el?.getBoundingClientRect();
@@ -1261,7 +1264,7 @@ export function ExamRoom({
     (cx: number, cy: number) => {
       if (!pages) return false;
       const top = document.elementFromPoint(cx, cy);
-      if (!top || top.closest("button, a, input, textarea, select, [role=dialog], [role=search], [data-answer-bar], [data-word-card], [data-choice-strip], .gr-pop, nav")) return false;
+      if (!top || top.closest("button, a, input, textarea, select, [role=dialog], [role=search], [data-answer-bar], [data-word-card], [data-choice-strip], [data-inline-trans], .gr-pop, nav")) return false;
       for (let n = firstPage; n <= lastPage; n++) {
         const r = document.getElementById(`pdf-page-${n}`)?.getBoundingClientRect();
         if (!r || cx < r.left || cx > r.right || cy < r.top || cy > r.bottom) continue;
@@ -1272,7 +1275,7 @@ export function ExamRoom({
         if (!sentence) return false;
         setOpenQ(null);
         setHit(null);
-        setSent({ page: n, sid, sentence, n: Date.now() });
+        setTSent({ page: n, sid, sentence });
         return true;
       }
       return false;
@@ -1775,10 +1778,10 @@ export function ExamRoom({
       const data = h?.page != null && h.index != null ? pages?.[h.page - 1] : undefined;
       const sid = data && h?.index != null ? data.w[h.index]?.[5] : undefined;
       const sentence = data && sid != null ? data.s[sid] : undefined;
-      if (!h || h.page == null || sid == null || !sentence) return setSent(null);
+      if (!h || h.page == null || sid == null || !sentence) return setTSent(null);
       setHit(null);
       setOpenQ(null);
-      setSent({ page: h.page, sid, sentence, n: Date.now() });
+      setTSent({ page: h.page, sid, sentence });
     },
     [showWord, pages],
   );
@@ -1807,6 +1810,14 @@ export function ExamRoom({
       setAgentOpen(true);
     },
     [paper.title, synOf],
+  );
+  const tText = tSent ? transOne(tSent.sentence) : null;
+  const transLine = useMemo<TransLine | null>(
+    () =>
+      tSent && tText
+        ? { sid: tSent.sid, text: tText.text, ready: tText.ready, onClose: () => setTSent(null), onAsk: aiOn ? () => askAI(tSent.sentence) : undefined }
+        : null,
+    [tSent, tText?.text, tText?.ready, aiOn, askAI],
   );
   // 右下角 Agent 默认聊整套卷：交卷后（练习模式选完就判）给它每题作答、对错和用时，交卷前只给进度
   const reviewReady = submitted || practice;
@@ -2047,7 +2058,7 @@ export function ExamRoom({
             aria-label="译句"
             className={cn(compact && "!px-2.5")}
             onClick={() => {
-              if (transMode) setSent(null);
+              if (transMode) setTSent(null);
               else {
                 setTool("select");
                 setHit(null);
@@ -2627,7 +2638,8 @@ export function ExamRoom({
                       longs={syntaxAt.byPage.get(firstPage + k)}
                       activeWord={hit?.page === firstPage + k ? hit.index : null}
                       activeWords={hit?.page === firstPage + k ? phraseWords : null}
-                      sentence={sent?.page === firstPage + k ? sent.sid : cardTrans && hit?.page === firstPage + k && hit.index != null ? (p.w[hit.index]?.[5] ?? null) : null}
+                      transLine={tSent?.page === firstPage + k ? transLine : null}
+                      sentence={tSent?.page === firstPage + k ? tSent.sid : sent?.page === firstPage + k ? sent.sid : cardTrans && hit?.page === firstPage + k && hit.index != null ? (p.w[hit.index]?.[5] ?? null) : null}
                       hintId={firstHint}
                       flags={flags}
                       struck={struck}
