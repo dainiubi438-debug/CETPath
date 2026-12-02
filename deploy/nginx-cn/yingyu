@@ -1,8 +1,8 @@
 # 英语之道国内站（阿里云武汉，/etc/nginx/sites-available/yingyu，软链到 sites-enabled）。
 # 国内机房用域名要备案，所以直接用 IP 访问；证书是 Let's Encrypt 的 IP 证书（shortlived，约 6 天）。
 # 服务器上 acme.sh（/root/.acme.sh）每天 4 次检查，到期前自动续签、装到 /etc/nginx/ssl/ 并 reload nginx：
-#   acme.sh --issue --server letsencrypt -d 8.162.0.101 --webroot /var/www/acme --cert-profile shortlived --days 3
-#   acme.sh --install-cert -d 8.162.0.101 --ecc --key-file /etc/nginx/ssl/yingyu.key --fullchain-file /etc/nginx/ssl/yingyu.fullchain.pem --reloadcmd "systemctl reload nginx"
+#   acme.sh --issue --server letsencrypt -d <服务器公网 IP> --webroot /var/www/acme --cert-profile shortlived --days 3
+#   acme.sh --install-cert -d <服务器公网 IP> --ecc --key-file /etc/nginx/ssl/yingyu.key --fullchain-file /etc/nginx/ssl/yingyu.fullchain.pem --reloadcmd "systemctl reload nginx"
 # 80 口暂时照常出站点：老用户的本地数据在 http 那边，页面打开后自己搬到 https 再跳过去（src/lib/https.ts）。
 # 老用户都搬完以后，80 口可以改成只留证书验证、其余 301 到 https。
 
