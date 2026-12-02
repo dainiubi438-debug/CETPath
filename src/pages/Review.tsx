@@ -26,7 +26,7 @@ import { Stamp } from "@/components/paper-ui";
 import { SpellCard } from "@/review/SpellCard";
 import { WordContext } from "@/review/WordContext";
 import { ShutterSession } from "@/review/ShutterSession";
-import { shutterQuota } from "@/review/shutter";
+import { fragileExtra, shutterQuota } from "@/review/shutter";
 import { MethodPicker, ShutterStart } from "@/review/ShutterStart";
 
 const MODES: { value: ReviewMode; label: string }[] = [
@@ -83,6 +83,7 @@ function StartScreen({ onStart }: { onStart: (method: MemoryMethod) => void }) {
   const method = settings.memoryMethod;
   const daily = method === "shutter" ? shutterQuota(settings) : settings.dailyNew;
   const counts = useCachedLiveQuery(`pending-${method}`, () => pendingCounts(daily), [daily, settings.activeBook]);
+  const fragile = useLiveQuery(() => (method === "shutter" ? fragileExtra().then((a) => a.length) : 0), [method]) ?? 0;
   const vocabCount = useCachedLiveQuery("vocab-count", () => db.vocab.count());
   const cards = useCachedLiveQuery("cards", () => db.cards.toArray());
   const [books, setBooks] = useState<BookInfo[]>([]);
@@ -118,7 +119,7 @@ function StartScreen({ onStart }: { onStart: (method: MemoryMethod) => void }) {
           <MethodPicker value={method} onChange={(v) => void setSetting("memoryMethod", v)} />
           <div className="mt-6 border-t border-[var(--line-soft)] pt-5">
             {method === "shutter" ? (
-              <ShutterStart total={total} noSource={noSource} onStart={() => onStart("shutter")} />
+              <ShutterStart total={total + fragile} noSource={noSource} onStart={() => onStart("shutter")} />
             ) : (
               <>
                 <div className="flex items-end gap-2">

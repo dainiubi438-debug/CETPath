@@ -25,11 +25,19 @@ export async function buildShutterQueue(extraNew = 0): Promise<QueueItem[]> {
   const s = await getSettings();
   if (!s.shutterSince) await setSetting("shutterSince", dayKey());
   const queue = await buildQueue(extraNew, shutterQuota(s));
-  const have = new Set(queue.map((q) => q.word));
+  const fragile = await fragileExtra(new Set(queue.map((q) => q.word)));
+  // 易忘词插在复习词后面、新词前面
+  const firstNew = queue.findIndex((q) => q.isNew);
+  const at = firstNew < 0 ? queue.length : firstNew;
+  return [...queue.slice(0, at), ...fragile, ...queue.slice(at)];
+}
+
+/** 还没到期、但揭开过中文的老词，在上次复习后约 7 / 14 天补刷一次 */
+export async function fragileExtra(exclude = new Set<string>()): Promise<QueueItem[]> {
   const now = Date.now();
   const back = (c: { last_review?: number }) => (c.last_review ? (now - c.last_review) / DAY : -1);
-  const fragile = (await db.cards.toArray())
-    .filter((c) => c.state !== State.New && (c.fragility ?? 0) > 0 && c.due > now && !have.has(c.word))
+  return (await db.cards.toArray())
+    .filter((c) => c.state !== State.New && (c.fragility ?? 0) > 0 && c.due > now && !exclude.has(c.word))
     .filter((c) => {
       const d = back(c);
       return (d >= 6 && d < 8) || (d >= 13 && d < 15);
@@ -42,10 +50,6 @@ export async function buildShutterQueue(extraNew = 0): Promise<QueueItem[]> {
       bookId: c.bookId,
       isNew: false,
     }));
-  // 易忘词插在复习词后面、新词前面
-  const firstNew = queue.findIndex((q) => q.isNew);
-  const at = firstNew < 0 ? queue.length : firstNew;
-  return [...queue.slice(0, at), ...fragile, ...queue.slice(at)];
 }
 
 export async function addFragility(word: string) {
