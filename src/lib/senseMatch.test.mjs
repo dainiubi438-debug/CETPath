@@ -14,6 +14,10 @@ test("多个词性：取对上的那一行", () => {
   assert.deepEqual(pickSense(["n. 银行, 堤, 岸, 一排", "vt. 存入银行"], "他把钱存入银行。"), { pos: "vt.", text: "存入银行" });
 });
 
+test("对上两个不相干的义项：不猜", () => {
+  assert.equal(pickSense(["n. 银行, 河岸, 一排"], "他在银行工作，周末去河岸散步。"), null);
+});
+
 test("对不上、单字义项不算", () => {
   assert.equal(pickSense(["n. 银行, 堤, 岸, 一排"], "他们坐在河边。"), null);
   assert.equal(pickSense(SUPPRESS, ""), null);

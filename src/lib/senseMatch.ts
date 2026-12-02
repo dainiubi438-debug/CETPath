@@ -19,7 +19,8 @@ const clean = (s: string) =>
 /** 词典义项里在整句译文中出现的那条（取最长的）；对不上返回 null */
 export function pickSense(lines: string[], zh: string): ContextSense | null {
   if (!zh) return null;
-  let best: { pos?: string; text: string; score: number } | null = null;
+  let best: { pos?: string; text: string; core: string; score: number } | null = null;
+  const hits: string[] = [];
   for (const raw of lines) {
     const line = raw.replace(/\\r/g, "").trim();
     const m = line.match(POS_RE);
@@ -36,9 +37,13 @@ export function pickSense(lines: string[], zh: string): ContextSense | null {
         for (let i = 0; i + 2 <= core.length; i++) if (zh.includes(core.slice(i, i + 2))) n++;
         if (n >= 2) score = n * 3;
       }
-      if (score && (!best || score > best.score)) best = { pos, text: part.trim().replace(/\\r/g, ""), score };
+      if (!score) continue;
+      hits.push(core);
+      if (!best || score > best.score) best = { pos, text: part.trim().replace(/\\r/g, ""), core, score };
     }
   }
+  // 译文里同时对上两个不相干的义项（比如一句里既有"银行"又有"河岸"）：说不准是哪个，交给 AI
+  if (best && hits.some((h) => !best!.core.includes(h) && !h.includes(best!.core))) return null;
   return best ? { pos: best.pos, text: best.text } : null;
 }
 
