@@ -37,7 +37,12 @@ import { MarkWord } from "./cardParts";
  */
 
 const GAP = 8; // 卡片和要让开的原文之间
-const FUNCTION_WORDS = new Set("to on in of as at for with up out off by about from into over down away back through upon than".split(" "));
+// 和 scripts/build_gloss.py 的 STOP 保持一致：这些词不显示本句义，离线也不算
+const FUNCTION_WORDS = new Set(
+  ("the a an and or but nor of to in on at for with by from as is are was were be been being am it its this that these those " +
+    "he she they we you i his her their our your my me him them us not no do does did have has had will would can could " +
+    "should may might must shall than what which who whom whose when where why how up out off about into over down away back through upon").split(" "),
+);
 const EDGE = 8; // 卡片和可见区域边缘之间
 const MAX_H = 460;
 const MIN_H = 150; // 再矮就看不清了：宁可滚卷面

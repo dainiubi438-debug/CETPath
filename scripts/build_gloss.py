@@ -32,12 +32,13 @@ VERSION = 1
 
 WORD = re.compile(r"[A-Za-z]+(?:['’-][A-Za-z]+)*")
 CJK = re.compile(r"[\u4e00-\u9fff]")
+# 和 WordCard.tsx 的 FUNCTION_WORDS 保持一致：这些词卡片上不显示本句义，也就不用算
 STOP = set(
-    "the a an and or but of to in on at for with by from as is are was were be been being it its this that these those "
-    "he she they we you his her their our your my me him them us not no do does did have has had will would can could "
-    "should may might must shall than then there here what which who whom whose when where why how all any some each "
-    "every such so very just also only into over about up out off".split()
+    "the a an and or but nor of to in on at for with by from as is are was were be been being am it its this that these those "
+    "he she they we you i his her their our your my me him them us not no do does did have has had will would can could "
+    "should may might must shall than what which who whom whose when where why how up out off about into over down away back through upon".split()
 )
+Q_HEAD = re.compile(r"^\s*(?:Question\s*|Q\s*)?\d{1,2}\s*[.．:：;；、]\s*|^\s*Question\s*\d{1,2}\s+", re.I)
 POS_RE = re.compile(r"^((?:[a-z]+\.\s*(?:&|/|,)?\s*)+)", re.I)
 
 
@@ -101,7 +102,7 @@ def candidates(d, sentence, zh):
     out = []
     for raw in WORD.findall(sentence):
         w = norm_word(raw)
-        if len(w) < 3 or w in STOP or w in out:
+        if len(w) < 2 or w in STOP or w in out:
             continue
         lines = d.lines(w)
         if not lines:
@@ -126,11 +127,10 @@ def load_pool(path=POOL):
 
 
 def _T():
-    """build_trans 的列句子函数。乱码检测要 OpenCV，这里不用（乱码句里查得到的多义词很少，问了也无害）"""
+    """build_trans 的列句子函数（乱码检测要 OpenCV：pip install opencv-python-headless）"""
     sys.path.insert(0, str(ROOT / "scripts"))
     import build_trans as T
 
-    T.is_garbage = lambda t: False
     return T
 
 
@@ -199,9 +199,11 @@ def ask(cfg, batch):
 
 def cmd_run(args):
     cfg = json.loads(Path(args.config).read_text("utf-8"))
-    done = set(load_pool(args.pool))
+    done = load_pool(args.pool)
     jobs = [json.loads(l) for l in Path(args.jobs).read_text("utf-8").splitlines() if l.strip()]
-    jobs = [j for j in jobs if j["k"] not in done][: args.limit or None]
+    for j in jobs:
+        j["w"] = [w for w in j["w"] if w not in done.get(j["k"], {})]
+    jobs = [j for j in jobs if j["w"]][: args.limit or None]
     batches = [jobs[i : i + args.batch] for i in range(0, len(jobs), args.batch)]
     lock, stat = threading.Lock(), {"ok": 0, "fail": 0, "in": 0, "out": 0, "words": 0}
     t0 = time.time()
@@ -242,7 +244,14 @@ def cmd_write(args):
     OUT.mkdir(parents=True, exist_ok=True)
     n = 0
     for pid in ids_of(args):
-        sents = {k: pool[k] for k, _ in T.paper_sentences(pid) if pool.get(k)}
+        sents = {}
+        for k, text in T.paper_sentences(pid):
+            if pool.get(k):
+                sents[k] = pool[k]
+                # 听力题干在界面上去掉了题号（ListeningBar 的 Q_HEAD），去掉题号的句子也要查得到
+                stem = Q_HEAD.sub("", text, count=1).strip()
+                if stem != text.strip():
+                    sents.setdefault(T.trans_key(stem), pool[k])
         if not sents:
             continue
         (OUT / f"{pid}.json").write_text(json.dumps({"id": pid, "by": "ai", "version": VERSION, "sentences": sents}, ensure_ascii=False, separators=(",", ":")), "utf-8")
