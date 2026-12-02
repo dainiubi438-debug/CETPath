@@ -257,6 +257,8 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (paused || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      // 键盘移到按钮上时，空格交给按钮自己
+      if (e.key === " " && e.target instanceof Element && e.target.closest("button, a, select")) return;
       const k = e.key.toLowerCase();
       if (k === "j" || e.key === "ArrowDown") {
         e.preventDefault();
@@ -267,7 +269,7 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
       } else if (k === "v" && focusWord) speak(focusWord);
     };
     const up = (e: KeyboardEvent) => {
-      if (!paused && e.key === " " && S.current?.revealed) {
+      if (!paused && e.key === " " && S.current?.revealed && !(e.target instanceof Element && e.target.closest("button, a, select"))) {
         e.preventDefault();
         judge();
       }
@@ -291,10 +293,14 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
     hold: ReturnType<typeof setTimeout> | null;
     locked: boolean;
   } | null>(null);
+  // 按每行实际位置找手指所在行（打开提示的那一行更高）
   const rowAt = (y: number) => {
-    const first = rowEls.current[0]?.getBoundingClientRect();
-    if (!first) return 0;
-    return Math.floor((y - first.top) / first.height);
+    const n = S.current?.rows.length ?? 0;
+    for (let i = 0; i < n; i++) {
+      const r = rowEls.current[i]?.getBoundingClientRect();
+      if (r && y < r.bottom) return i;
+    }
+    return n;
   };
   const armHold = () => {
     const d = drag.current;
@@ -407,7 +413,13 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
   const tipSeen = settings.shutterTipSeen;
 
   return (
-    <div className="mx-auto flex min-h-[calc(100dvh-4rem)] max-w-2xl flex-col select-none">
+    <div
+      className="mx-auto flex min-h-[calc(100dvh-4rem)] max-w-2xl flex-col select-none"
+      // 鼠标点过的按钮不留焦点，免得之后的空格落到按钮上
+      onClickCapture={(e) => {
+        if (e.detail > 0) (e.target as Element).closest("button")?.blur();
+      }}
+    >
       {/* 顶栏：退出、页胶囊、这一遍还剩几个 */}
       <div className="flex items-center gap-2">
         <Button size="icon" variant="ghost" aria-label="退出" onClick={onExit}>
