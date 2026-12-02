@@ -100,9 +100,11 @@ class Dict:
 def candidates(d, sentence, zh):
     """这句里要问 AI 的词（小写原形，去重、按出现顺序）"""
     out = []
+    if CJK.search(sentence):  # 扫描卷子 OCR 出来夹着汉字的乱码句
+        return out
     for raw in WORD.findall(sentence):
         w = norm_word(raw)
-        if len(w) < 2 or w in STOP or w in out:
+        if (len(w) < 3 and w not in ("go", "so")) or w in STOP or w in out:  # 两个字母的多是 OCR 断开的词（posi·ti·on）
             continue
         lines = d.lines(w)
         if not lines:
