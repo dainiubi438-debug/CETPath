@@ -1230,14 +1230,14 @@ export function ExamRoom({
   const lookupAt = useCallback(
     (cx: number, cy: number) => {
       if (!pages) return;
+      const top = document.elementFromPoint(cx, cy);
+      // 点在题号、便签、弹出框、查找条、答题条这些控件上，交给它们自己
+      if (!top || top.closest("button, a, input, textarea, select, [role=dialog], [role=search], [data-answer-bar], [data-word-card], [data-choice-strip], [data-inline-trans], .gr-pop, nav")) return;
       if (transRef.current) {
         gesture.touchLookupAt = Date.now();
         if (!sentenceRef.current(cx, cy)) setTSent(null);
         return;
       }
-      const top = document.elementFromPoint(cx, cy);
-      // 点在题号、便签、弹出框、查找条、答题条这些控件上，交给它们自己
-      if (!top || top.closest("button, a, input, textarea, select, [role=dialog], [role=search], [data-answer-bar], [data-word-card], [data-choice-strip], [data-inline-trans], .gr-pop, nav")) return;
       for (let n = firstPage; n <= lastPage; n++) {
         const el = document.getElementById(`pdf-page-${n}`);
         const r = el?.getBoundingClientRect();
