@@ -406,7 +406,7 @@ def to_sections(exam, src):
                 if kind == "translation":
                     item["label"] = "翻译"
                 opts = q.get("options") or (g.get("options") if kind == "order" else None)
-                if not opts and all(str(x.get("answer", "")).strip()[:1] in ("T", "F") for x in g["questions"]):
+                if not opts and kind == "order" and all(str(x.get("answer", "")).strip() in ("T", "F") for x in g["questions"]):
                     opts = {"T": "True", "F": "False"}  # 判断正误题：T / F 只写在说明里
                 if opts:
                     item["options"] = [{"key": k2, "text": "" if kind == "order" else plain(v)} for k2, v in opts.items()]
