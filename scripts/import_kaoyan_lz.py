@@ -258,6 +258,13 @@ def locate(doc, groups, flip=False):
         return bool(re.search(r"\[?A\]|^A[.)]", t + " " + nxt))
 
     for kind, qs in groups:
+        # 新题型、英一翻译从 "Part B" / "Part C" 标题行之后找，免得认到上一部分文章里的数字
+        part = {"order": "B", "translation": "C"}.get(kind)
+        if part:
+            k = next((i for i in range(cur, len(words)) if line_start[words[i][3]] == i
+                      and re.match(rf"^Part\s*{part}\b", " ".join(w[2] for w in words[i:i + 3] if w[3] == words[i][3]))), None)
+            if k is not None:
+                cur = k
         if kind == "cloze":
             # 选项从行首的 "1. [A]" 开始；空位只在这之前、文章里找
             opt = next((i for i in range(cur, len(words)) if line_start[words[i][3]] == i and num_of(words[i][2]) == qs[0]["number"] and is_opt(i)), None)
