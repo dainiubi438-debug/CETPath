@@ -22,6 +22,9 @@ import {
   newMark,
   NOTE_COLOR,
   strokePath,
+  nibLineWidth,
+  nibOpacity,
+  type PenNib,
   underlineY,
   unionBounds,
   wordRange,
@@ -39,12 +42,12 @@ export interface InkState {
   tool: Tool;
   color: string; // 当前工具的颜色 id
   penSize: number;
+  penNib: PenNib;
   history: Pick<MarkHistory, "add" | "remove" | "update" | "replace">;
   openNote: string | null;
   onOpenNote: (id: string | null) => void;
   flash: { id: string; n: number } | null; // 从笔记面板跳过来时闪一下
   wordFlash: { page: number; range: [number, number]; n: number } | null; // 解析里"在卷面上标出"：临时蓝色高亮几个词，不写进笔记
-  lookupAt: (clientX: number, clientY: number) => void; // 笔双击查词
 }
 
 /** 橡皮擦光标：一个小圆圈 */
@@ -60,7 +63,6 @@ const CURSORS: Record<Tool, string> = {
   eraser: ERASER_CURSOR,
   lasso: "crosshair",
 };
-const DOUBLE_TAP_MS = 350;
 
 /** 平板上用过手写笔之后，手指只用来滚动卷面；手写笔正在写时，手掌碰到屏幕不算 */
 const stylus = { seen: false, down: false };
@@ -78,15 +80,17 @@ const PenPath = memo(function PenPath({ m }: { m: MarkRow }) {
         x2={x1}
         y2={y1}
         stroke={colorValue(m.color)}
-        strokeWidth={(m.size ?? 1.8) * 0.9}
+        strokeOpacity={nibOpacity(m.nib)}
+        strokeWidth={nibLineWidth(m.size ?? 1.8, m.nib)}
         strokeLinecap="round"
       />
     );
   }
   return (
     <path
-      d={strokePath(m.points ?? [], m.size ?? 1.8, !!m.pressure)}
+      d={strokePath(m.points ?? [], m.size ?? 1.8, !!m.pressure, true, m.nib)}
       fill={colorValue(m.color)}
+      fillOpacity={nibOpacity(m.nib)}
     />
   );
 });
@@ -206,16 +210,6 @@ export const InkLayer = memo(function InkLayer({
   const down = useRef<{ x: number; y: number; t: number; type: string } | null>(
     null,
   );
-  // 这一下是笔双击的第二下：不画，抬起时查词（按下时就弹，查词卡会把同一次按下当成"点了外面"马上关掉）
-  const skip = useRef<[number, number] | null>(null);
-  // 手写笔点了一下：等一会儿看是不是双击，不是再存
-  const tapWait = useRef<{
-    t: number;
-    x: number;
-    y: number;
-    mark: MarkRow;
-    timer: number;
-  } | null>(null);
   const active = useRef<number | null>(null); // 正在画的指针，别的手指、手掌不算
   const pan = useRef<{
     id: number;
@@ -247,22 +241,6 @@ export const InkLayer = memo(function InkLayer({
     setPending((p) => [...p, ...list]);
     void history.add(list);
   };
-  /** 笔点的那一下不用等了：直接存 */
-  const flushTap = () => {
-    const w = tapWait.current;
-    if (!w) return;
-    clearTimeout(w.timer);
-    tapWait.current = null;
-    void history.add([w.mark]);
-  };
-  /** 是双击：第一下作废 */
-  const dropTap = () => {
-    const w = tapWait.current;
-    if (!w) return;
-    clearTimeout(w.timer);
-    tapWait.current = null;
-    setPending((p) => p.filter((m) => m.id !== w.mark.id));
-  };
   const reset = () => {
     drawing.current =
       selecting.current =
@@ -273,15 +251,13 @@ export const InkLayer = memo(function InkLayer({
     noteAt.current = null;
     active.current = null;
     pan.current = null;
-    skip.current = null;
     stopHold();
     setLive(null);
   };
 
-  // 换工具时丢掉画了一半的东西和选中；等着看双击的那一下直接存
+  // 换工具时丢掉画了一半的东西和选中
   useEffect(() => {
     reset();
-    flushTap();
     setDraft(null);
     setSel(null);
     setDrag(null);
@@ -297,9 +273,6 @@ export const InkLayer = memo(function InkLayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
-  // 离开卷面时等着的那一下也存上
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => () => flushTap(), []);
   // 撤销之后被擦掉的笔记又回来了，不能再藏着；拖动写进去了就不用再偏移；本地先画着的已经回来了就去掉
   useEffect(() => {
     setErased(new Set());
@@ -307,11 +280,7 @@ export const InkLayer = memo(function InkLayer({
     setSel((s) => (s ? s.filter((id) => marks.some((m) => m.id === id)) : s));
     setPending((p) =>
       p.length
-        ? p.filter(
-            (x) =>
-              x.id === tapWait.current?.mark.id ||
-              !marks.some((m) => m.id === x.id),
-          )
+        ? p.filter((x) => !marks.some((m) => m.id === x.id))
         : p,
     );
   }, [marks]);
@@ -364,7 +333,7 @@ export const InkLayer = memo(function InkLayer({
         setLive({ line: [x0, y0, x1, Math.abs(y1 - y0) <= 3 ? y0 : y1] });
       else {
         // 刚起笔的几个点 perfect-freehand 有时算不出轮廓：沿用上一帧的预览，不闪
-        const path = strokePath(d.points, ink.penSize, d.pressure, false);
+        const path = strokePath(d.points, ink.penSize, d.pressure, false, ink.penNib);
         setLive((prev) => (path || !prev?.d ? { d: path } : prev));
       }
     } else if (s) setLive({ rects: wordRange(data.w, s.a, s.b).rects });
@@ -417,21 +386,6 @@ export const InkLayer = memo(function InkLayer({
         // 指针已经抬起时会抛错，不影响作画
       }
     };
-    // 手写笔双击（同一处、0.35 秒内）：查词，第一下点出来的点不要了
-    const w = tapWait.current;
-    if (
-      e.pointerType === "pen" &&
-      w &&
-      now - w.t < DOUBLE_TAP_MS &&
-      Math.hypot(e.clientX - w.x, e.clientY - w.y) < 10
-    ) {
-      dropTap();
-      active.current = e.pointerId;
-      skip.current = [e.clientX, e.clientY];
-      capture();
-      return;
-    }
-    flushTap();
     if (tool === "note") {
       // 抬起时才贴：按下就打开的话，同一次按下冒泡到 document 会被便签框当成"点了外面"马上关掉
       active.current = e.pointerId;
@@ -503,8 +457,7 @@ export const InkLayer = memo(function InkLayer({
       p.el.scrollLeft = p.left - (e.clientX - p.x);
       return;
     }
-    if (e.pointerId !== active.current || skip.current || gesture.pinching)
-      return;
+    if (e.pointerId !== active.current || gesture.pinching) return;
     if (drawing.current) {
       // 合并事件能拿到两帧之间的所有采样点，笔迹更顺
       const events = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent];
@@ -543,12 +496,6 @@ export const InkLayer = memo(function InkLayer({
     if (e.pointerId !== active.current) return;
     active.current = null;
     stopHold();
-    if (skip.current) {
-      const [cx, cy] = skip.current;
-      skip.current = null;
-      ink.lookupAt(cx, cy);
-      return;
-    }
     if (noteAt.current) {
       setDraft(noteAt.current);
       noteAt.current = null;
@@ -589,18 +536,6 @@ export const InkLayer = memo(function InkLayer({
       }
       return;
     }
-    const penTap = d0.type === "pen" && dt < 250 && dist < 4;
-    const later = (m: MarkRow) => {
-      // 手写笔点了一下：先画着，0.35 秒内没有第二下才存（第二下就是双击查词）
-      setPending((p) => [...p, m]);
-      tapWait.current = {
-        t: performance.now(),
-        x: e.clientX,
-        y: e.clientY,
-        mark: m,
-        timer: window.setTimeout(flushTap, DOUBLE_TAP_MS),
-      };
-    };
 
     if (d) {
       const { points, pressure } = d;
@@ -628,9 +563,8 @@ export const InkLayer = memo(function InkLayer({
             pressure,
             points,
           };
-      const m = newMark(ink.paperId, page, fields);
-      if (penTap) later(m);
-      else commit([m]);
+      const nib = ink.penNib === "pen" ? {} : { nib: ink.penNib };
+      commit([newMark(ink.paperId, page, { ...fields, ...nib })]);
     } else if (s) {
       const kind = tool === "underline" ? "underline" : "highlight";
       // 单击已有的高亮（或下划线）：选中它，显示删除
@@ -656,8 +590,7 @@ export const InkLayer = memo(function InkLayer({
             rects,
             text,
           });
-          if (penTap) later(m);
-          else commit([m]);
+          commit([m]);
         }
       }
     } else if (er?.size) {
@@ -792,7 +725,7 @@ export const InkLayer = memo(function InkLayer({
               </g>
             ),
           )}
-          {live?.d && <path d={live.d} fill={colorValue(ink.color)} />}
+          {live?.d && <path d={live.d} fill={colorValue(ink.color)} fillOpacity={nibOpacity(ink.penNib)} />}
           {live?.line && (
             <line
               x1={live.line[0]}
@@ -800,7 +733,8 @@ export const InkLayer = memo(function InkLayer({
               x2={live.line[2]}
               y2={live.line[3]}
               stroke={colorValue(ink.color)}
-              strokeWidth={ink.penSize * 0.9}
+              strokeOpacity={nibOpacity(ink.penNib)}
+              strokeWidth={nibLineWidth(ink.penSize, ink.penNib)}
               strokeLinecap="round"
             />
           )}
@@ -837,6 +771,7 @@ export const InkLayer = memo(function InkLayer({
       {/* 选了笔、高亮等工具时接住指针 */}
       {tool !== "select" && (
         <div
+          data-ink-surface
           className="absolute inset-0 z-[5] touch-none select-none [-webkit-touch-callout:none]"
           style={{
             cursor: selBox && tool === "lasso" ? "move" : CURSORS[tool],

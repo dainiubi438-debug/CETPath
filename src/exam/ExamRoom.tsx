@@ -31,6 +31,7 @@ import { Sparkle,
   PushPin,
   SidebarSimple,
   TextUnderline,
+  Translate,
   type Icon,
   BookOpen,
 } from "@phosphor-icons/react";
@@ -39,7 +40,7 @@ import { db, memoryDb, type AttemptMode, type AttemptRow } from "@/lib/db";
 import { retryPath } from "@/lib/attempts";
 import { allQuestions, findAudioLine, kindName, KIND_NAMES, SQUISH_FIXED_PDFS, type ExplainFields, type Group, type Paper, type PdfWordsPage, type Question, type Section, type SectionKind, type SectionRange } from "@/lib/papers";
 import { suggestMap } from "@/lib/report";
-import { colorValue, COLORS, colorTool, markBounds, PEN_SIZES, useMarkHistory, wordAt, type ColorTool, type MarkRow, type Tool } from "@/lib/marks";
+import { colorValue, COLORS, colorTool, markBounds, nibOpacity, PEN_NIBS, PEN_SIZES, type PenNib, useMarkHistory, wordAt, type ColorTool, type MarkRow, type Tool } from "@/lib/marks";
 import { setSetting, useSettings, type PenPreset } from "@/lib/settings";
 import { shortTitle, type AnswerSheet } from "@/lib/exportPdf";
 import { cn, formatDuration } from "@/lib/utils";
@@ -50,8 +51,9 @@ import { Button, EmptyState } from "@/components/ui";
 import { prefetchAudio, touchAudio } from "@/lib/audioCache";
 import { warmDict } from "@/lib/dict";
 import { findTrans, loadTrans, sentenceKey, type TransFile, type TransLookup } from "@/lib/trans";
+import { aiTrans, aiTransCached } from "@/lib/sourceZh";
 import { loadSyntax, type SyntaxFile } from "@/lib/syntax";
-import { ExamPage, questionCue, wordNth, wordRect, type Answers, type PageItems, type Timing } from "./PaperPages";
+import { ExamPage, questionCue, wordNth, wordRect, type Answers, type PageItems, type Timing, type TransLine } from "./PaperPages";
 import { AnswerBar, barLabel, type BarContent } from "./AnswerBar";
 import { WordCard } from "./WordCard";
 import { ListeningBar, type AnswerLine, type JudgedQs, type ListeningBarHandle } from "./ListeningBar";
@@ -180,7 +182,9 @@ pdfjs.GlobalWorkerOptions.workerSrc = `${workerUrl}?mime=js`;
 
 const PAGE_WIDTH = 860; // 100% 时卷面宽度（px）
 const MIN_WIDTH = 760; // 平板竖屏 768 起
-const LONG_PRESS_MS = 500; // 手指按住一句不动这么久：出这句的译文
+const PALM_MS = 500; // 抬笔后这么久内手指轻点不算（多半是手掌）
+const PALM_SIZE = 44; // 接触面比这大（CSS 像素）的是手掌
+const INK_TOOLS = new Set<Tool>(["pen", "highlight", "underline", "eraser"]);
 const HINT_KEY = "yz.examHintSeen"; // 底部"怎么选答案、查词"的提示只在第一次做题时出
 const DOCK_KEY = "yz.dockTab"; // 停靠区上次开的标签（只是记住个习惯，存在浏览器里，取不到就算了）
 const DOCK_TABS: DockTab[] = ["sheet", "listen", "explain", "write", "notes", "vocab", "syntax", "ask"];
@@ -308,6 +312,61 @@ function PageJump({ store, first, last, onJump }: { store: ScrollStore; first: n
 }
 
 /** 笔的预设槽：点了换成这支笔，长按把当前的颜色和粗细存进来 */
+/** 笔形、颜色和粗细的小弹框：挂到 body 上（工具栏放不下横向滚动时，弹框不会被裁掉） */
+function PenPalette({ color, children }: { color: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!open || !btn.current) return setPos(null);
+    const r = btn.current.getBoundingClientRect();
+    setPos({ left: Math.max(8, Math.min(innerWidth - 268, r.left + r.width / 2 - 130)), top: r.bottom + 8 });
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (!panel.current?.contains(t) && !btn.current?.contains(t)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setOpen(false);
+    };
+    addEventListener("pointerdown", onDown, true);
+    addEventListener("keydown", onKey, true);
+    return () => {
+      removeEventListener("pointerdown", onDown, true);
+      removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+  return (
+    <>
+      <button ref={btn} type="button" className="gr-tool w-8" aria-label="笔形、颜色和粗细" aria-expanded={open} title="笔形、颜色和粗细" onClick={() => setOpen((o) => !o)}>
+        <span className="size-[18px] rounded-full shadow-[0_0_0_2px_#fff,0_0_0_3px_var(--line-control)]" style={{ background: color }} />
+      </button>
+      {open &&
+        createPortal(
+          <div ref={panel} role="dialog" aria-label="笔形、颜色和粗细" className="gr-pop no-print !fixed z-[60] w-[260px] !p-3" style={{ left: pos?.left ?? -9999, top: pos?.top ?? 0 }}>
+            {children}
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
+
+/** 笔形图标：一小段波浪线，按笔形画出粗细和透明度 */
+function NibIcon({ nib, color }: { nib: PenNib; color: string }) {
+  const w = nib === "marker" ? 6 : nib === "pencil" ? 1.4 : 2;
+  return (
+    <svg width="30" height="14" viewBox="0 0 30 14" aria-hidden>
+      <path d="M3 10 C 8 2, 12 2, 15 7 S 22 12, 27 4" fill="none" stroke={color} strokeOpacity={nibOpacity(nib)} strokeWidth={w} strokeLinecap={nib === "marker" ? "butt" : "round"} strokeDasharray={nib === "pencil" ? "3 0.8" : undefined} />
+    </svg>
+  );
+}
+
 function PresetSlot({ i, preset, active, onUse, onSave }: { i: number; preset: PenPreset; active: boolean; onUse: () => void; onSave: () => void }) {
   const timer = useRef(0);
   const long = useRef(false);
@@ -539,7 +598,8 @@ export function ExamRoom({
   // 卷面笔记
   const [tool, setTool] = useState<Tool>("select");
   const [colors, setColors] = useState<Record<ColorTool, string>>({ pen: COLORS.pen[0].id, highlight: COLORS.highlight[0].id });
-  const [penSize, setPenSize] = useState<number>(PEN_SIZES[1].id);
+  const [penSize, setPenSize] = useState<number>(PEN_SIZES[2].id);
+  const [penNib, setPenNib] = useState<PenNib>("pen");
   const [openNote, setOpenNote] = useState<string | null>(null);
   const [flash, setFlash] = useState<{ id: string; n: number } | null>(null);
   const [wordFlash, setWordFlash] = useState<InkState["wordFlash"]>(null);
@@ -1150,9 +1210,17 @@ export function ExamRoom({
     return () => removeEventListener("keydown", onKey);
   }, [history, openQ, findOpen]);
 
+  // 译句模式：点卷面上的一句出这句的译文（不查词），右上角「译句」开关
+  const [transMode, setTransMode] = useState(false);
+  // 译句模式下点的那一句：译文直接插在卷面上这句下面
+  const [tSent, setTSent] = useState<{ page: number; sid: number; sentence: string } | null>(null);
+  const transRef = useRef(transMode);
+  transRef.current = transMode;
   // 换成笔记工具时收起查词、译句和选项
   useEffect(() => {
     if (tool === "select") return;
+    setTransMode(false);
+    setTSent(null);
     setHit(null);
     setSent(null);
     setOpenQ(null);
@@ -1164,7 +1232,12 @@ export function ExamRoom({
       if (!pages) return;
       const top = document.elementFromPoint(cx, cy);
       // 点在题号、便签、弹出框、查找条、答题条这些控件上，交给它们自己
-      if (!top || top.closest("button, a, input, textarea, select, [role=dialog], [role=search], [data-answer-bar], [data-word-card], [data-choice-strip], .gr-pop, nav")) return;
+      if (!top || top.closest("button, a, input, textarea, select, [role=dialog], [role=search], [data-answer-bar], [data-word-card], [data-choice-strip], [data-inline-trans], .gr-pop, nav")) return;
+      if (transRef.current) {
+        gesture.touchLookupAt = Date.now();
+        if (!sentenceRef.current(cx, cy)) setTSent(null);
+        return;
+      }
       for (let n = firstPage; n <= lastPage; n++) {
         const el = document.getElementById(`pdf-page-${n}`);
         const r = el?.getBoundingClientRect();
@@ -1186,12 +1259,12 @@ export function ExamRoom({
     [pages, scale, firstPage, lastPage],
   );
 
-  /** 长按（鼠标右键）一句：这句的译文放进底部条，卷面上这句淡黄底。点在控件上、空白处不算 */
+  /** 译句模式下点一句：这句的译文放进底部条，卷面上这句淡黄底。点在控件上、空白处不算 */
   const sentenceAt = useCallback(
     (cx: number, cy: number) => {
       if (!pages) return false;
       const top = document.elementFromPoint(cx, cy);
-      if (!top || top.closest("button, a, input, textarea, select, [role=dialog], [role=search], [data-answer-bar], [data-word-card], [data-choice-strip], .gr-pop, nav")) return false;
+      if (!top || top.closest("button, a, input, textarea, select, [role=dialog], [role=search], [data-answer-bar], [data-word-card], [data-choice-strip], [data-inline-trans], .gr-pop, nav")) return false;
       for (let n = firstPage; n <= lastPage; n++) {
         const r = document.getElementById(`pdf-page-${n}`)?.getBoundingClientRect();
         if (!r || cx < r.left || cx > r.right || cy < r.top || cy > r.bottom) continue;
@@ -1202,7 +1275,7 @@ export function ExamRoom({
         if (!sentence) return false;
         setOpenQ(null);
         setHit(null);
-        setSent({ page: n, sid, sentence, n: Date.now() });
+        setTSent({ page: n, sid, sentence });
         return true;
       }
       return false;
@@ -1218,72 +1291,89 @@ export function ExamRoom({
   toolRef.current = tool;
   const lookupRef = useRef(lookupAt);
   lookupRef.current = lookupAt;
-  // 手指按住一句 0.5 秒不动（只在"选择"工具下，笔和高亮按住不动是拉直线）= 出这句的译文；鼠标是右键
+  // 笔正在写、刚抬笔不到 PALM_MS，或接触面很大（手掌）时，手指轻点不查词
   useEffect(() => {
     if (!stage) return;
-    let down: { id: number; x: number; y: number; t: number; multi: boolean; timer: number; held: boolean } | null = null;
-    let heldAt = 0;
+    // 接触面大小按下时才准，抬起时浏览器常报 1
+    let down: { id: number; x: number; y: number; t: number; multi: boolean; palm: boolean } | null = null;
     const onDown = (e: PointerEvent) => {
       if (e.pointerType !== "touch") return;
       if (down) {
         down.multi = true;
-        clearTimeout(down.timer);
         return;
       }
-      const d = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), multi: false, timer: 0, held: false };
-      if (toolRef.current === "select")
-        d.timer = window.setTimeout(() => {
-          if (d.multi || gesture.pinching || down !== d) return;
-          if (sentenceRef.current(d.x, d.y)) {
-            d.held = true;
-            heldAt = Date.now();
-            gesture.touchLookupAt = Date.now() + 60_000; // 松手前后那一下 click 不再当成点词
-          }
-        }, LONG_PRESS_MS);
-      down = d;
-    };
-    const onMove = (e: PointerEvent) => {
-      if (down?.id === e.pointerId && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) clearTimeout(down.timer);
+      down = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), multi: false, palm: Math.max(e.width, e.height) > PALM_SIZE };
     };
     const onUp = (e: PointerEvent) => {
       if (e.pointerType !== "touch" || down?.id !== e.pointerId) return;
       const d = down;
       down = null;
-      clearTimeout(d.timer);
-      if (d.held) {
-        gesture.touchLookupAt = Date.now();
+      if (d.multi || gesture.pinching || e.defaultPrevented || toolRef.current === "note") return;
+      if (d.palm || gesture.penDown || Date.now() - gesture.penAt < PALM_MS) {
+        gesture.touchLookupAt = Date.now(); // 随后浏览器补发的 click 也不能让单词层查词
         return;
       }
-      if (d.multi || gesture.pinching || e.defaultPrevented || toolRef.current === "note") return;
       if (performance.now() - d.t > 300 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) return;
       lookupRef.current(e.clientX, e.clientY);
     };
     const onCancel = (e: PointerEvent) => {
-      if (down?.id !== e.pointerId) return;
-      clearTimeout(down.timer);
-      if (down.held) gesture.touchLookupAt = Date.now();
-      down = null;
-    };
-    // 鼠标右键出译文；安卓长按也会发 contextmenu，刚长按出过就只拦下系统菜单
-    const onMenu = (e: MouseEvent) => {
-      if (toolRef.current !== "select") return;
-      if (Date.now() - heldAt < 1500) return e.preventDefault();
-      if (sentenceRef.current(e.clientX, e.clientY)) e.preventDefault();
+      if (down?.id === e.pointerId) down = null;
     };
     stage.addEventListener("pointerdown", onDown, true);
-    stage.addEventListener("pointermove", onMove, { capture: true, passive: true });
-    stage.addEventListener("contextmenu", onMenu);
     document.addEventListener("pointerup", onUp);
     document.addEventListener("pointercancel", onCancel);
     return () => {
-      if (down) clearTimeout(down.timer);
       stage.removeEventListener("pointerdown", onDown, true);
-      stage.removeEventListener("pointermove", onMove, true);
-      stage.removeEventListener("contextmenu", onMenu);
       document.removeEventListener("pointerup", onUp);
       document.removeEventListener("pointercancel", onCancel);
     };
   }, [stage]);
+
+  // 卷面上的按钮（题号圈、作答圈、播放键）：用笔、高亮、下划线、橡皮时，笔尖落在上面当成在写字，转给这一页的笔记层；
+  // 笔正在写或刚写完时，手掌碰到它们也不算
+  useEffect(() => {
+    let swallowUntil = 0;
+    const onDown = (e: PointerEvent) => {
+      if (e.pointerType === "pen") gesture.penDown = true;
+      const btn = (e.target as Element | null)?.closest?.("[data-pen-through]");
+      if (!btn) return;
+      const pen = e.pointerType === "pen" && INK_TOOLS.has(toolRef.current);
+      const palm = e.pointerType === "touch" && (gesture.penDown || Date.now() - gesture.penAt < PALM_MS || Math.max(e.width, e.height) > PALM_SIZE);
+      if (!pen && !palm) return;
+      e.preventDefault();
+      e.stopPropagation();
+      swallowUntil = Date.now() + 800;
+      if (!pen) return;
+      const surface = btn.closest("[id^=pdf-page-]")?.querySelector<HTMLElement>("[data-ink-surface]");
+      if (!surface) return;
+      surface.dispatchEvent(new PointerEvent("pointerdown", e));
+      try {
+        surface.setPointerCapture(e.pointerId);
+      } catch {
+        // 指针已经抬起
+      }
+    };
+    const onUp = (e: PointerEvent) => {
+      if (e.pointerType !== "pen") return;
+      gesture.penDown = false;
+      gesture.penAt = Date.now();
+    };
+    const onClick = (e: MouseEvent) => {
+      if (Date.now() > swallowUntil || !(e.target as Element | null)?.closest?.("[data-pen-through]")) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    addEventListener("pointerdown", onDown, true);
+    addEventListener("pointerup", onUp, true);
+    addEventListener("pointercancel", onUp, true);
+    addEventListener("click", onClick, true);
+    return () => {
+      removeEventListener("pointerdown", onDown, true);
+      removeEventListener("pointerup", onUp, true);
+      removeEventListener("pointercancel", onUp, true);
+      removeEventListener("click", onClick, true);
+    };
+  }, []);
 
   // 双指缩放：捏合时只给卷面加一个 CSS 缩放（不重排、不重画），松手才改缩放比例，
   // 并把两指中点下的那一点留在两指中间；各页 0.22 秒后按新比例重画。捏合中各页的笔记层停笔
@@ -1464,8 +1554,8 @@ export function ExamRoom({
   const ct = colorTool(tool);
   const { add, remove, update, replace } = history;
   const ink = useMemo<InkState>(
-    () => ({ paperId: paper.id, tool, color: ct ? colors[ct] : "", penSize, history: { add, remove, update, replace }, openNote, onOpenNote: setOpenNote, flash, wordFlash, lookupAt }),
-    [paper.id, tool, ct, colors, penSize, add, remove, update, replace, openNote, flash, wordFlash, lookupAt],
+    () => ({ paperId: paper.id, tool, color: ct ? colors[ct] : "", penSize, penNib, history: { add, remove, update, replace }, openNote, onOpenNote: setOpenNote, flash, wordFlash }),
+    [paper.id, tool, ct, colors, penSize, penNib, add, remove, update, replace, openNote, flash, wordFlash],
   );
 
   const onSegmentChange = useCallback((seg: string | null, on: boolean) => setPlaying({ seg, on }), []);
@@ -1506,6 +1596,7 @@ export function ExamRoom({
     if (id) {
       setHit(null);
       setSent(null);
+      setTSent(null);
     }
     setOpenQ(id);
   }, []);
@@ -1685,7 +1776,33 @@ export function ExamRoom({
   );
   const transState = transFile === undefined ? "loading" : transFile ? "ready" : "none";
   // 卷面上点了词（点在空白处是 null：收起）
-  const onPaperWord = showWord;
+  const onPaperWord = useCallback(
+    (h: WordClick | null) => {
+      if (!transRef.current) return showWord(h);
+      const data = h?.page != null && h.index != null ? pages?.[h.page - 1] : undefined;
+      const sid = data && h?.index != null ? data.w[h.index]?.[5] : undefined;
+      const sentence = data && sid != null ? data.s[sid] : undefined;
+      if (!h || h.page == null || sid == null || !sentence) return setTSent(null);
+      setHit(null);
+      setOpenQ(null);
+      setTSent({ page: h.page, sid, sentence });
+    },
+    [showWord, pages],
+  );
+  // 底部条、查词卡里看一句的译文：译文层里没有就让 AI 现场翻这一句（听力原文整段译文不走这里，免得一次问很多句）
+  const [aiTick, setAiTick] = useState(0);
+  const transOne = useCallback<TransLookup>(
+    (sentence) => {
+      const r = trans(sentence);
+      if (!r.ready || r.text) return r;
+      const ai = aiTransCached(sentence);
+      if (ai !== undefined) return { text: ai, ready: true };
+      void aiTrans(sentence).then(() => setAiTick((n) => n + 1));
+      return { text: null, ready: false };
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [trans, aiTick],
+  );
   const cover = `/papers/pdf/${encodeURIComponent(paper.id)}.thumb.jpg`;
   // 问 AI：卷面上的一句（可带点的词），右侧"问 AI"标签里接着聊
   const aiOn = useAgentEnabled();
@@ -1697,6 +1814,14 @@ export function ExamRoom({
       setAgentOpen(true);
     },
     [paper.title, synOf],
+  );
+  const tText = tSent ? transOne(tSent.sentence) : null;
+  const transLine = useMemo<TransLine | null>(
+    () =>
+      tSent && tText
+        ? { sid: tSent.sid, text: tText.text, ready: tText.ready, onClose: () => setTSent(null), onAsk: aiOn ? () => askAI(tSent.sentence) : undefined }
+        : null,
+    [tSent, tText?.text, tText?.ready, aiOn, askAI],
   );
   // 右下角 Agent 默认聊整套卷：交卷后（练习模式选完就判）给它每题作答、对错和用时，交卷前只给进度
   const reviewReady = submitted || practice;
@@ -1928,6 +2053,29 @@ export function ExamRoom({
   );
   const headActions = (
     <>
+      {pages && (
+        <Tip label={transMode ? "退出译句" : "译句：打开后点卷面上的一句，看这一句的译文"}>
+          <Button
+            size="sm"
+            variant={transMode ? "primary" : "secondary"}
+            aria-pressed={transMode}
+            aria-label="译句"
+            className={cn(compact && "!px-2.5")}
+            onClick={() => {
+              if (transMode) setTSent(null);
+              else {
+                setTool("select");
+                setHit(null);
+                setOpenQ(null);
+              }
+              setTransMode(!transMode);
+            }}
+          >
+            <Translate className="size-4" weight={transMode ? "fill" : "regular"} />
+            {!compact && " 译句"}
+          </Button>
+        </Tip>
+      )}
       {/* 总倒计时只在全真模拟时有 */}
       {countdown && <ExamTimer elapsed={elapsed} running={!submitted} limit={paper.durationMinutes ? paper.durationMinutes * 60 : null} />}
       {onMock && !submitted && (
@@ -1964,7 +2112,7 @@ export function ExamRoom({
         paper={{ id: paper.id, title: paper.title }}
         embedded={embedded}
         mine={curQ && (submitted || (practice && !!answers[curQ.id])) ? (answers[curQ.id] ?? null) : undefined}
-        trans={trans}
+        trans={transOne}
         onClose={barContent.kind === "explain" ? () => setExplainOpen(false) : closeBar}
         step={{ prev: canPrev, next: canNext, go: onStep }}
         onAsk={aiOn && barContent.kind === "sentence" ? () => askAI(barContent.sentence) : undefined}
@@ -2152,12 +2300,13 @@ export function ExamRoom({
                               <PresetSlot
                                 i={i}
                                 preset={p}
-                                active={p.color === colors.pen && p.size === penSize}
+                                active={p.color === colors.pen && p.size === penSize && (p.nib ?? "pen") === penNib}
                                 onUse={() => {
                                   setColors({ ...colors, pen: p.color });
                                   setPenSize(p.size);
+                                  setPenNib(p.nib ?? "pen");
                                 }}
-                                onSave={() => void setSetting("penPresets", presets.map((x, k) => (k === i ? { color: colors.pen, size: penSize } : x)))}
+                                onSave={() => void setSetting("penPresets", presets.map((x, k) => (k === i ? { color: colors.pen, size: penSize, nib: penNib } : x)))}
                               />
                             ),
                           })),
@@ -2165,17 +2314,24 @@ export function ExamRoom({
                             icon: "palette" as const,
                             label: "颜色和粗细",
                             render: (
-                              <G.Popover
-                                label="颜色和粗细"
-                                width={196}
-                                trigger={
-                                  <button type="button" className="gr-tool w-8" aria-label="颜色和粗细" title="颜色和粗细">
-                                    <span className="size-[18px] rounded-full shadow-[0_0_0_2px_#fff,0_0_0_3px_var(--line-control)]" style={{ background: colorValue(colors.pen) }} />
-                                  </button>
-                                }
-                              >
+                              <PenPalette color={colorValue(colors.pen)}>
                                 <div className="space-y-3 p-1">
-                                  <div className="flex items-center gap-2.5" role="radiogroup" aria-label="颜色">
+                                  <div className="grid grid-cols-4 gap-1" role="radiogroup" aria-label="笔形">
+                                    {PEN_NIBS.map((n) => (
+                                      <button
+                                        key={n.id}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={penNib === n.id}
+                                        onClick={() => setPenNib(n.id)}
+                                        className={cn("gr-tool h-12 w-full flex-col gap-0.5 px-0 text-[12px]", penNib === n.id && "gr-tool-on")}
+                                      >
+                                        <NibIcon nib={n.id} color={colorValue(colors.pen)} />
+                                        {n.label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                  <div className="grid grid-cols-4 justify-items-center gap-2.5" role="radiogroup" aria-label="颜色">
                                     {COLORS.pen.map((c) => (
                                       <button
                                         key={c.id}
@@ -2189,7 +2345,7 @@ export function ExamRoom({
                                       />
                                     ))}
                                   </div>
-                                  <div className="flex items-center gap-1" role="radiogroup" aria-label="粗细">
+                                  <div className="flex items-center justify-between" role="radiogroup" aria-label="粗细">
                                     {PEN_SIZES.map((s) => (
                                       <button
                                         key={s.id}
@@ -2198,14 +2354,14 @@ export function ExamRoom({
                                         aria-checked={penSize === s.id}
                                         aria-label={`${s.label}笔`}
                                         onClick={() => setPenSize(s.id)}
-                                        className={cn("gr-tool h-9 w-12", penSize === s.id && "gr-tool-on")}
+                                        className={cn("gr-tool h-9 w-11", penSize === s.id && "gr-tool-on")}
                                       >
                                         <span className="rounded-full bg-current" style={{ width: s.id * 2.6 + 2, height: s.id * 2.6 + 2 }} />
                                       </button>
                                     ))}
                                   </div>
                                 </div>
-                              </G.Popover>
+                              </PenPalette>
                             ),
                           },
                         ]
@@ -2486,7 +2642,8 @@ export function ExamRoom({
                       longs={syntaxAt.byPage.get(firstPage + k)}
                       activeWord={hit?.page === firstPage + k ? hit.index : null}
                       activeWords={hit?.page === firstPage + k ? phraseWords : null}
-                      sentence={sent?.page === firstPage + k ? sent.sid : cardTrans && hit?.page === firstPage + k && hit.index != null ? (p.w[hit.index]?.[5] ?? null) : null}
+                      transLine={tSent?.page === firstPage + k ? transLine : null}
+                      sentence={tSent?.page === firstPage + k ? tSent.sid : sent?.page === firstPage + k ? sent.sid : cardTrans && hit?.page === firstPage + k && hit.index != null ? (p.w[hit.index]?.[5] ?? null) : null}
                       hintId={firstHint}
                       flags={flags}
                       struck={struck}
@@ -2565,7 +2722,7 @@ export function ExamRoom({
               // 内存库（本地数据库没响应）时记录不保存，不能说"已自动保存"
               memoryDb ? { label: "这次不保存", dot: true, tone: "warning" } : { label: "已自动保存", dot: true, tone: "success" },
               { label: progress },
-              ...(TOOL_HINTS[tool] ? [{ label: `${TOOLS.find((t) => t.id === tool)!.label}：${TOOL_HINTS[tool]} · Esc 退出` }] : fresh && !hintSeen ? [{ label: "点题号旁边的圆圈选答案 · 点单词查词" }] : []),
+              ...(transMode ? [{ label: "译句：点卷面上的一句看译文 · 再点右上角「译句」退出" }] : TOOL_HINTS[tool] ? [{ label: `${TOOLS.find((t) => t.id === tool)!.label}：${TOOL_HINTS[tool]} · Esc 退出` }] : fresh && !hintSeen ? [{ label: "点题号旁边的圆圈选答案 · 点单词查词" }] : []),
             ]}
             right={[
               { label: <span className="num">{Math.round(zoom * 100)}%</span> },
@@ -2695,7 +2852,8 @@ export function ExamRoom({
             scroller={hit.page != null ? stage : null}
             onPhrase={onCardPhrase}
             source={{ paperId: paper.id, paperTitle: paper.title }}
-            trans={trans}
+            trans={transOne}
+            senseTrans={trans}
             onLookedUp={onLookedUp}
             onClose={closeWord}
             onTransOpen={setCardTrans}

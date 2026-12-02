@@ -1,4 +1,4 @@
-import { colorValue, strokeOutline } from "./marks";
+import { colorValue, nibOpacity, strokeOutline } from "./marks";
 import type { MarkRow } from "./db";
 import type { PdfWordsPage } from "./papers";
 import { agentHeaders } from "./agent";
@@ -66,14 +66,16 @@ function render(marks: MarkRow[], box: Box): string {
   ctx.scale(z, z);
   ctx.translate(-box[0], -box[1]);
   for (const m of marks) {
-    const pts = strokeOutline(m.points!, m.size ?? 2, !!m.pressure);
+    const pts = strokeOutline(m.points!, m.size ?? 2, !!m.pressure, true, m.nib);
     if (pts.length < 2) continue;
     ctx.beginPath();
     ctx.moveTo(pts[0][0], pts[0][1]);
     for (const [x, y] of pts.slice(1)) ctx.lineTo(x, y);
     ctx.closePath();
     ctx.fillStyle = colorValue(m.color);
+    ctx.globalAlpha = nibOpacity(m.nib);
     ctx.fill();
+    ctx.globalAlpha = 1;
   }
   return c.toDataURL("image/png");
 }

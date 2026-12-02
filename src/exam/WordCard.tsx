@@ -13,6 +13,7 @@ import { getRoots, type RootInfo } from "@/lib/roots";
 import { RootLine } from "@/components/RootLine";
 import { looksLikeEnglishSentence } from "@/lib/syntax";
 import type { TransLookup } from "@/lib/trans";
+import { aiGloss, glossCached, pickSense, type ContextSense } from "@/lib/contextSense";
 import { cn } from "@/lib/utils";
 import { Spinner } from "@/components/ui";
 import { BriefSenses, DefinitionLines, type LookupSource } from "@/components/WordPopover";
@@ -91,6 +92,47 @@ function useOnline(word: string, need: boolean) {
 }
 
 /** 一条短语：短语、意思、出处小字，右边"加入生词本"（释义一起存） */
+/** 「本句义」：这个词在这句话里的意思。先拿整句译文对词典义项，对不上再问 AI；只有一个义项、虚词不显示 */
+function useContextSense(word: string | undefined, lines: string[], sentence: string, lookupTrans?: TransLookup): ContextSense | null | undefined {
+  const [, bump] = useState(0);
+  const many = lines.join("，").split(/[,，;；]/).filter((x) => /[\u4e00-\u9fff]/.test(x)).length > 1;
+  const on = !!word && !!sentence && many && !FUNCTION_WORDS.has(word.toLowerCase());
+  const local = on ? (lookupTrans?.(sentence) ?? { text: null, ready: true }) : null;
+  const matched = local?.text ? pickSense(lines, local.text) : null;
+  const needAi = on && !!local?.ready && !matched;
+  const cached = needAi ? glossCached(word!, sentence) : null;
+  useEffect(() => {
+    if (!needAi || cached !== undefined) return;
+    let live = true;
+    void aiGloss(word!, sentence).then(() => live && bump((n) => n + 1));
+    return () => {
+      live = false;
+    };
+  }, [needAi, cached, word, sentence]);
+  if (!on) return null;
+  if (!local?.ready) return undefined;
+  return matched ?? cached;
+}
+
+function SenseLine({ sense }: { sense: ContextSense | undefined }) {
+  return (
+    <div className="mb-1.5 flex items-baseline gap-2 rounded-[8px] bg-[var(--blue-tint)] px-2.5 py-1.5">
+      <span className="flex-none text-[12px] font-semibold text-[var(--blue)]">本句义</span>
+      {sense ? (
+        <span className="min-w-0 text-[16px] leading-6 text-[var(--ink)]">
+          {sense.pos && <span className="mr-1 font-[family-name:var(--font-mono)] text-[13px] text-[var(--ink-500)]">{sense.pos}</span>}
+          {sense.text}
+        </span>
+      ) : (
+        <span className="flex items-center gap-1.5 text-[14px] text-[var(--ink-500)]">
+          <Spinner /> 看这句话…
+        </span>
+      )}
+      {sense?.ai && <span className="ml-auto flex-none text-[11px] text-[var(--ink-500)]">AI</span>}
+    </div>
+  );
+}
+
 function PhraseRow({ phrase, trans, from, between, sentence, source }: { phrase: string; trans: string; from?: string; between?: string; sentence: string; source?: LookupSource }) {
   // 隔开的动词短语显示成 cut … down to；记进生词本用词典写法 cut down to
   const plain = phrase.replace(/\s*…\s*/g, " ");
@@ -148,6 +190,7 @@ export function WordCard({
   scroller,
   source,
   trans,
+  senseTrans,
   onLookedUp,
   onClose,
   onTransOpen,
@@ -166,6 +209,8 @@ export function WordCard({
   scroller?: HTMLElement | null;
   source?: LookupSource;
   trans: TransLookup;
+  /** 对「本句义」用的整句译文：只查本地译文层，不能调模型（不给就不对译文，直接问 AI） */
+  senseTrans?: TransLookup;
   onLookedUp: () => void;
   onClose: () => void;
   /** 整句译文开没开（卷面上把这句标成淡黄底，卡片让开整句） */
@@ -397,6 +442,7 @@ export function WordCard({
   const tokens = ctx?.tokens ?? [];
   const win: [number, number] | null = ctx && tokens.length > 1 ? [Math.max(0, ctx.at - 8), Math.min(tokens.length - 1, ctx.at + 8)] : null;
   const tr = showTrans && hit.sentence ? trans(hit.sentence) : null;
+  const sense = useContextSense(result && !parts ? hit.word : undefined, lines, hit.sentence, senseTrans);
   // 短语：这个词在这句里所在的短语（指着这条时卷面上整个短语框出来）。点的是 on、to、as 这类小词时，要的多半是短语：放在词义前面
   const phraseFirst = phrases.length > 0 && FUNCTION_WORDS.has(hit.word.toLowerCase());
   const phraseBox = phrases.length > 0 && !pick && (
@@ -501,6 +547,7 @@ export function WordCard({
                   {result.query} 是 {result.entry.w} 的{result.form}
                 </p>
               )}
+              {!parts && sense !== null && hit.sentence && <SenseLine sense={sense} />}
               {parts ? (
                 <div className="space-y-2 pt-0.5">
                   <p className="text-[13px] text-[var(--ink-500)]">{onlineMain ? "分开看：" : "词典里没有整个词，分开看："}</p>

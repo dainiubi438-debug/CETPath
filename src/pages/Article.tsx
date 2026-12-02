@@ -315,6 +315,7 @@ export function ArticlePage() {
             bounds={bounds}
             source={{ paperId: `article:${a.id}`, paperTitle: a.title }}
             trans={trans}
+            senseTrans={trans}
             onLookedUp={() => {}}
             onClose={() => setHit(null)}
           />,
