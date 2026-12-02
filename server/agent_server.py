@@ -1138,7 +1138,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(429, {"error": "查得太频繁"})
         prompt = f"英语考试原文：{s}\n\n单词：{w}\n\n这个词在这句话里是什么意思？只输出一行：词性缩写 + 空格 + 最贴切的中文释义（不超过 12 个字），例如：vt. 镇压"
         try:
-            with upstream(cfg, [{"role": "user", "content": prompt}], False, 60, 0, kind="gloss") as r:
+            with upstream(cfg, [{"role": "user", "content": prompt}], False, 600, 0, kind="gloss") as r:
                 zh = (json.load(r)["choices"][0]["message"]["content"] or "").strip()
         except Exception as e:  # noqa: BLE001
             return self.send_json(502, {"error": upstream_error(e)})
