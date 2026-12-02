@@ -45,6 +45,7 @@ export interface CardRow {
   lapses: number;
   state: State;
   last_review?: number;
+  fragility?: number; // 瞬猜词尺里揭开看中文的次数，越大越容易忘，隔 7 / 14 天再补一次
 }
 
 export interface ReviewLogRow {

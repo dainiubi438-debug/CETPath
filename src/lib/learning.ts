@@ -151,9 +151,10 @@ export async function todayStats() {
  * 组一轮背词队列：到期复习词在前，然后是新词（先生词本，再词书），
  * 新词数受每日目标限制，extraNew 用于"再来一组"。
  */
-export async function buildQueue(extraNew = 0): Promise<QueueItem[]> {
+export async function buildQueue(extraNew = 0, dailyNew?: number): Promise<QueueItem[]> {
   const now = Date.now();
   const settings = await getSettings();
+  dailyNew ??= settings.dailyNew;
   const due = await db.cards.where("due").belowOrEqual(now).toArray();
   const reviews = due
     .filter((c) => c.state !== State.New)
@@ -161,7 +162,7 @@ export async function buildQueue(extraNew = 0): Promise<QueueItem[]> {
     .map((c) => ({ word: c.word, origin: c.origin, bookId: c.bookId, isNew: false }));
 
   const today = await todayStats();
-  let quota = Math.max(0, settings.dailyNew + extraNew - today.newWords);
+  let quota = Math.max(0, dailyNew + extraNew - today.newWords);
   const fresh: QueueItem[] = [];
   if (quota > 0) {
     const vocabCards = (await db.cards.where("state").equals(State.New).toArray()).filter((c) => c.origin === "vocab");
@@ -197,16 +198,17 @@ export async function buildQueue(extraNew = 0): Promise<QueueItem[]> {
 }
 
 /** 今天还有多少词要背 */
-export async function pendingCounts() {
+export async function pendingCounts(dailyNew?: number) {
   const now = Date.now();
   const settings = await getSettings();
+  dailyNew ??= settings.dailyNew;
   const dueReviews = await db.cards
     .where("due")
     .belowOrEqual(now)
     .filter((c) => c.state !== State.New)
     .count();
   const today = await todayStats();
-  const newLeft = Math.max(0, settings.dailyNew - today.newWords);
+  const newLeft = Math.max(0, dailyNew - today.newWords);
   const vocabNew = await db.cards
     .where("state")
     .equals(State.New)
