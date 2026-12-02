@@ -197,6 +197,16 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
     [nextPage],
   );
 
+  /** 点了别的行：焦点直接跳过去，从这行开始计时 */
+  const focusRow = useCallback((i: number) => {
+    const s = S.current;
+    if (!s || s.done || i === s.focus || !s.rows[i] || s.marks.has(s.rows[i].word)) return;
+    s.focus = i;
+    s.revealed = false;
+    s.focusAt = performance.now();
+    render();
+  }, []);
+
   /** 焦点行出结果，焦点下移；返回这一遍是否结束 */
   const judge = useCallback((): boolean => {
     const s = S.current;
@@ -219,8 +229,12 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
     } else if (out === "miss") {
       chain.current = chain.current.then(() => addFragility(item.word)).catch(() => {});
     }
-    if (s.focus + 1 < s.rows.length) {
-      s.focus += 1;
+    // 下一行：往下找还没判的；跳着点过的话，再回头找上面漏下的
+    const open = (i: number) => !s.marks.has(s.rows[i].word);
+    const below = s.rows.findIndex((_, i) => i > s.focus && open(i));
+    const next = below >= 0 ? below : s.rows.findIndex((_, i) => open(i));
+    if (next >= 0) {
+      s.focus = next;
       s.revealed = false;
       s.focusAt = performance.now();
       render();
@@ -318,6 +332,7 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
       hold: null,
       locked: false,
     };
+    focusRow(drag.current.row);
     const cur = S.current;
     // 换遍后第一下按下才开始计时
     if (cur && cur.focus === 0 && cur.focusAt > performance.now()) cur.focusAt = performance.now();
@@ -529,7 +544,10 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
                     <button
                       type="button"
                       tabIndex={-1}
-                      onClick={() => speak(q.word)}
+                      onClick={() => {
+                        focusRow(i);
+                        speak(q.word);
+                      }}
                       className={cn("flex min-w-0 items-baseline gap-1.5 pr-2 text-left", focus ? "text-[var(--ink)]" : "text-[var(--ink-700)]")}
                     >
                       <span className={cn("serif truncate leading-none sm:text-[18px]", q.word.length > 9 ? "text-[15px]" : "text-[17px]", focus ? "font-bold" : "font-semibold")}>
