@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "data/raw/kaoyan"
 OUT = ROOT / "public/papers"
 CHROME = shutil.which("google-chrome") or shutil.which("chromium") or "google-chrome"
-WATERMARK = re.compile(r"公众号|微信|淘宝|掌柜|旺旺|QQ|www\.|\.com|\.cn")
+WATERMARK = re.compile(r"公众号|微信|淘宝|掌柜|旺旺|QQ")
 NAMES = {"kaoyan1": "英语（一）", "kaoyan2": "英语（二）"}
 DIGIT = str.maketrans({"l": "1", "I": "1", "|": "1", "O": "0", "o": "0"})
 
@@ -63,10 +63,13 @@ def clean_pdf(src, dst):
     doc = fitz.open(src)
     hits = 0
     for page in doc:
-        for b in page.get_text("blocks"):
-            if WATERMARK.search(b[4]):
-                page.add_redact_annot(fitz.Rect(0, b[1] - 2, page.rect.width, b[3] + 2), fill=(1, 1, 1))
-                hits += 1
+        for b in page.get_text("dict")["blocks"]:
+            for ln in b.get("lines", []):
+                t = "".join(sp["text"] for sp in ln["spans"])
+                if WATERMARK.search(t) and re.search(r"[\u4e00-\u9fff]", t):
+                    y0, y1 = ln["bbox"][1], ln["bbox"][3]
+                    page.add_redact_annot(fitz.Rect(0, y0 - 2, page.rect.width, y1 + 2), fill=(1, 1, 1))
+                    hits += 1
         page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_PIXELS)
     if Path(dst).stem in OCR_REDO:
         doc = reocr(doc, Path(dst))
@@ -304,6 +307,27 @@ def locate(doc, groups, flip=False):
     return pos, blanks
 
 
+def heading_anchor(words, page, y, floor=(0, 0)):
+    """部分的起点：第一道题往上最近的 "Part X" / "Section X" 标题行；紧挨着上面还有 Section 标题就用它。
+    专项训练从这里截取原卷，文章和说明才不会被切掉"""
+    lines = {}
+    for w in words:
+        lines.setdefault(w[3], []).append(w)
+    above = [ws for ws in lines.values() if floor < (ws[0][0], ws[0][1][1]) < (page, y - 1)]
+    above.sort(key=lambda ws: (ws[0][0], ws[0][1][1]))
+    head = lambda ws: re.match(r"^(Section\b|Part\s*[A-C]\b)", " ".join(w[2] for w in ws))
+    for i in range(len(above) - 1, -1, -1):
+        if head(above[i]):
+            for j in range(i - 1, max(i - 5, -1), -1):
+                if re.match(r"^Section\b", " ".join(w[2] for w in above[j])):
+                    i = j
+                    break
+            ws = above[i]
+            return {"page": ws[0][0], "box": [round(min(w[1][0] for w in ws), 1), round(min(w[1][1] for w in ws), 1),
+                                               round(max(w[1][2] for w in ws), 1), round(max(w[1][3] for w in ws), 1)]}
+    return None
+
+
 # ---------- 题目数据 ----------
 
 PART_B = {"gap_fill", "ordering", "heading_matching", "matching"}
@@ -375,6 +399,8 @@ def to_sections(exam, src):
                 if kind == "translation":
                     item["label"] = "翻译"
                 opts = q.get("options") or (g.get("options") if kind == "order" else None)
+                if not opts and all(str(x.get("answer", "")).strip()[:1] in ("T", "F") for x in g["questions"]):
+                    opts = {"T": "True", "F": "False"}  # 判断正误题：T / F 只写在说明里
                 if opts:
                     item["options"] = [{"key": k2, "text": "" if kind == "order" else plain(v)} for k2, v in opts.items()]
                     item["answer"] = str(q.get("answer", "")).strip()[:1]
@@ -405,7 +431,9 @@ def build(exam, year, force=False):
 
     groups = [(s["kind"], [q for g in s["groups"] for q in g["questions"]]) for s in sections]
     pos, blanks = locate(doc, groups, flip)
+    words = all_words(doc, flip)
     missing = []
+    floor = (0, 0)
     for s in sections:
         for g in s["groups"]:
             for q in g["questions"]:
@@ -417,7 +445,10 @@ def build(exam, year, force=False):
                     q["blank"] = {"page": blanks[q["number"]][0], "box": blanks[q["number"]][1]}
         first = next((q for g in s["groups"] for q in g["questions"] if q.get("page")), None)
         if first:
-            s["anchor"] = {"page": first["page"], "box": first["box"]}
+            s["anchor"] = heading_anchor(words, first["page"], first["box"][1], floor) or {"page": first["page"], "box": first["box"]}
+        placed = [q for g in s["groups"] for q in g["questions"] if q.get("page")]
+        if placed:
+            floor = (placed[-1]["page"], placed[-1]["box"][1])
     paper = {
         "id": pid,
         "exam": exam,
