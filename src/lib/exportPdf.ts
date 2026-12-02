@@ -1,6 +1,6 @@
 import type { PDFDocument, PDFImage, PDFPage } from "pdf-lib";
 import type { MarkRow } from "./db";
-import { colorValue, isMarker, MARKER_SIZE, NOTE_COLOR, strokeOutline, underlineY } from "./marks";
+import { colorValue, isMarker, MARKER_SIZE, nibLineWidth, nibOpacity, NOTE_COLOR, strokeOutline, underlineY } from "./marks";
 import { EXAMS, type Paper, type PdfWordsPage } from "./papers";
 
 /*
@@ -193,10 +193,10 @@ async function drawMarks(doc: PDFDocument, page: PDFPage, data: PdfWordsPage, ma
     } else if (m.kind === "pen") {
       const pts = m.points ?? [];
       if (m.shape === "line" && pts.length >= 2) {
-        page.drawLine({ start: { x: X(pts[0][0]), y: Y(pts[0][1]) }, end: { x: X(pts[1][0]), y: Y(pts[1][1]) }, thickness: (m.size ?? 1.8) * 0.9 * k, color, lineCap: L.LineCapStyle.Round });
+        page.drawLine({ start: { x: X(pts[0][0]), y: Y(pts[0][1]) }, end: { x: X(pts[1][0]), y: Y(pts[1][1]) }, thickness: nibLineWidth(m.size ?? 1.8, m.nib) * k, color, opacity: nibOpacity(m.nib), lineCap: L.LineCapStyle.Round });
       } else {
-        const outline = strokeOutline(pts, m.size ?? 1.8, !!m.pressure);
-        if (outline.length > 2) page.drawSvgPath(`M${outline.map((p) => `${p[0].toFixed(2)} ${p[1].toFixed(2)}`).join(" L")} Z`, { ...at, color, borderWidth: 0 });
+        const outline = strokeOutline(pts, m.size ?? 1.8, !!m.pressure, true, m.nib);
+        if (outline.length > 2) page.drawSvgPath(`M${outline.map((p) => `${p[0].toFixed(2)} ${p[1].toFixed(2)}`).join(" L")} Z`, { ...at, color, opacity: nibOpacity(m.nib), borderWidth: 0 });
       }
     }
   }

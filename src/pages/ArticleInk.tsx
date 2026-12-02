@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type RefObject } from "react";
+import { useEffect, useMemo, useState, type RefObject } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { ArrowUUpLeft, ArrowUUpRight, Check, Cursor, Eraser, Highlighter, Lasso, NoteBlank, Pen, TextUnderline, type Icon } from "@phosphor-icons/react";
 import { InkLayer, type InkState } from "@/exam/InkLayer";
@@ -57,16 +57,12 @@ export function ArticleInk({ id, box, on, hidden, onClose }: { id: string; box: 
     if (on) setTool((t) => (t === "select" ? "pen" : t));
   }, [on]);
 
-  const lookupAt = useCallback((cx: number, cy: number) => {
-    // 笔记层盖在字上面，要穿过它找到下面的词
-    (document.elementsFromPoint(cx, cy).find((el) => el.classList.contains("w")) as HTMLElement | undefined)?.click();
-  }, []);
   const active: Tool = on ? tool : "select";
   const ct = colorTool(active);
   const { add, remove, update, replace } = history;
   const ink = useMemo<InkState>(
-    () => ({ paperId, tool: active, color: ct ? colors[ct] : "", penSize: PEN_SIZES[1].id, history: { add, remove, update, replace }, openNote, onOpenNote: setOpenNote, flash: null, wordFlash: null, lookupAt }),
-    [paperId, active, ct, colors, add, remove, update, replace, openNote, lookupAt],
+    () => ({ paperId, tool: active, color: ct ? colors[ct] : "", penSize: PEN_SIZES[2].id, penNib: "pen", history: { add, remove, update, replace }, openNote, onOpenNote: setOpenNote, flash: null, wordFlash: null }),
+    [paperId, active, ct, colors, add, remove, update, replace, openNote],
   );
 
   return (

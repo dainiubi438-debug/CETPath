@@ -221,7 +221,7 @@ function hitZones(boxes: { id: string; box: Box }[], scale: number): Map<string,
 
 function HitZone({ zone, label, onOpen }: { zone?: Zone; label: string; onOpen: () => void }) {
   if (!zone) return null;
-  return <button type="button" tabIndex={-1} aria-label={label} onClick={onOpen} className="absolute z-[7] hidden rounded-md pointer-coarse:block" style={zone} />;
+  return <button data-pen-through type="button" tabIndex={-1} aria-label={label} onClick={onOpen} className="absolute z-[7] hidden rounded-md pointer-coarse:block" style={zone} />;
 }
 
 /** 标记待检查的小书签：别在题号（或盖在题号上的字母、空位）的右上角，只压题号自己，不碰上一行和旁边的字 */
@@ -263,7 +263,7 @@ function QuestionMarker(p: MarkerProps) {
     <>
       {/* 在笔记层之上：选了笔、高亮也能点题号作答 */}
       <HitZone zone={p.zone} label={`第 ${q.number} 题`} onOpen={p.onToggle} />
-      <button
+      <button data-pen-through
         type="button"
         data-qid={p.id}
         onClick={p.onToggle}
@@ -286,7 +286,7 @@ function QuestionMarker(p: MarkerProps) {
       {/* 开始做这道题：空圈下面一个小秒表，点了才开始计时（再点暂停、继续）；答了以后这里换成用时。
           放在空圈前面画，两个的点按区域碰到时空圈在上 */}
       {p.start && !inline && !chosen && !judged && (
-        <button
+        <button data-pen-through
           type="button"
           tabIndex={-1}
           onClick={p.start.onStart}
@@ -304,7 +304,7 @@ function QuestionMarker(p: MarkerProps) {
       )}
       {/* 还没答：页边一个虚线空圈（像答题卡上没涂的格子），点它也能选；答了换成字母 */}
       {!inline && !chosen && !judged && (
-        <button
+        <button data-pen-through
           type="button"
           tabIndex={-1}
           onClick={p.onToggle}
@@ -348,7 +348,7 @@ function BlankMarker(p: MarkerProps) {
   return (
     <>
       <HitZone zone={p.zone} label={`第 ${q.number} 空`} onOpen={p.onToggle} />
-      <button
+      <button data-pen-through
         type="button"
         data-qid={p.id}
         onClick={p.onToggle}
@@ -379,7 +379,7 @@ function SetStart({ set, data, scale, on, running, onStart }: { set: TimeSet; da
   const x1 = lineEnd(set.box, data);
   const label = on ? (running ? "计时中" : "继续计时") : "开始计时";
   return (
-    <button
+    <button data-pen-through
       type="button"
       onClick={onStart}
       aria-label={on ? `${label}，点了${running ? "暂停" : "继续"}` : "开始计时：这一节每答一题记一次用时"}
@@ -405,7 +405,7 @@ function WriteMarker({ q, scale, written, time, onWrite }: { q: Question; scale:
   const cy = ((y0 + y1) / 2) * scale;
   return (
     <>
-      <button
+      <button data-pen-through
         type="button"
         onClick={onWrite}
         aria-label={`作答：${q.label ?? `第 ${q.number} 题`}${written ? "（已写）" : ""}`}
@@ -419,7 +419,7 @@ function WriteMarker({ q, scale, written, time, onWrite }: { q: Question; scale:
       {!inline && (
         <div className="absolute z-[3]" style={{ left: x0 * scale - 30, top: cy - 11 }}>
           <Tip label={written ? "已作答，点开修改" : "写答案"} side="top">
-            <button
+            <button data-pen-through
               type="button"
               onClick={onWrite}
               aria-label={`作答：${q.label ?? `第 ${q.number} 题`}`}
@@ -706,7 +706,7 @@ export const ExamPage = memo(function ExamPage(p: ExamPageProps) {
           const playing = p.playingSeg === g.audioSegment;
           return (
             // 放在作答圈左边、压在它的扩大点按区上面，不然整个按钮都被作答圈接走
-            <div key={g.id} className="absolute z-[9]" style={{ left: Math.max(2, x0 * scale - 64), top: ((y0 + y1) / 2) * scale - 14 }}>
+            <div key={g.id} data-pen-through className="absolute z-[9]" style={{ left: Math.max(2, x0 * scale - 64), top: ((y0 + y1) / 2) * scale - 14 }}>
               <Tip label={playing ? "暂停" : `播放 ${g.title}`} side="top">
                 <button
                   type="button"

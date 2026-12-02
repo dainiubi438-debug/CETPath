@@ -115,6 +115,7 @@ export interface MarkRow {
   size?: number; // 手写笔粗细；荧光笔笔迹是色带宽度
   shape?: "line"; // 按住拉直的直线（两个点）
   pressure?: boolean; // 手写：是否带真实压感（手写笔），否则模拟
+  nib?: "gel" | "pencil" | "marker"; // 手写笔形，不写是钢笔
   rects?: [number, number, number, number][]; // 高亮、下划线：每行一个框
   text?: string; // 高亮、下划线：选中的原文
   at?: [number, number]; // 便签位置

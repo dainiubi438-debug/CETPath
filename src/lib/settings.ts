@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { db } from "./db";
 import { useCachedLiveQuery } from "./live";
 import type { ExamId } from "./papers";
+import type { PenNib } from "./marks";
 
 export interface Settings {
   activeBook: string | null; // 当前词书 id
@@ -41,6 +42,7 @@ export interface Settings {
 export interface PenPreset {
   color: string;
   size: number;
+  nib?: PenNib;
 }
 
 export type ReviewMode = "recognize" | "spell" | "dictation";

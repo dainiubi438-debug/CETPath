@@ -70,6 +70,7 @@ _handoff_lock = threading.Lock()
 _bad_codes: dict[str, list[float]] = {}
 _trans_hits: dict[str, list[float]] = {}  # 外刊翻译（一篇一次）
 _sent_hits: dict[str, list[float]] = {}  # 生词出处句翻译（一句一次，翻好的存在学习者本机）
+_gloss_hits: dict[str, list[float]] = {}  # 查词卡「本句义」（一个词一句一次，结果存在学习者本机）
 _ink_hits: dict[str, list[float]] = {}  # 手写识别（一块笔迹一次）  # 激活码输错的次数
 _fails: dict[str, list[float]] = {}
 
@@ -875,6 +876,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.ink(cfg, data)
         if path == "/api/agent/sent":
             return self.sent(cfg, data)
+        if path == "/api/agent/gloss":
+            return self.gloss(cfg, data)
         if path == "/api/agent/trans":
             return self.trans(cfg, data)
         if path == "/api/agent/remember":
@@ -1123,6 +1126,24 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(502, {"error": upstream_error(e)})
         self.send_json(200, {"zh": zh[:600]})
 
+    def gloss(self, cfg: dict, data: dict):
+        """查词卡：这个词在这句原文里的意思（词典义项和整句译文对不上时用）"""
+        if not ready(cfg):
+            return self.send_json(503, {"error": "AI 助教还没配置好"})
+        w = str(data.get("word") or "").strip()
+        s = str(data.get("sentence") or "").strip()
+        if not w or len(w) > 60 or not s or len(s) > 800:
+            return self.send_json(400, {"error": "词或句子不对"})
+        if limited(_gloss_hits, self.ip(), 300, 3600):
+            return self.send_json(429, {"error": "查得太频繁"})
+        prompt = f"英语考试原文：{s}\n\n单词：{w}\n\n这个词在这句话里是什么意思？只输出一行：词性缩写 + 空格 + 最贴切的中文释义（不超过 12 个字），例如：vt. 镇压"
+        try:
+            with upstream(cfg, [{"role": "user", "content": prompt}], False, 60, 0, kind="gloss") as r:
+                zh = (json.load(r)["choices"][0]["message"]["content"] or "").strip()
+        except Exception as e:  # noqa: BLE001
+            return self.send_json(502, {"error": upstream_error(e)})
+        self.send_json(200, {"zh": zh.split("\n")[0][:40]})
+
     def remember(self, cfg: dict, data: dict):
         if not ready(cfg):
             return self.send_json(503, {"error": "AI 助教还没配置好"})
@@ -1183,7 +1204,7 @@ button.primary{background:#2f6bff;color:#fff}button:disabled{opacity:.5}.hint{fo
 </main><script>
 const $=id=>document.getElementById(id);
 async function api(p,o={}){const r=await fetch(p,{credentials:"same-origin",headers:{"Content-Type":"application/json"},...o});let d={};try{d=await r.json()}catch{}return[r.status,d]}
-const KIND={chat:"提问",ink:"手写识别",trans:"外刊翻译",remember:"更新记忆",sent:"生词原句翻译",test:"测试连接"};const fmt=n=>Number(n||0).toLocaleString("zh-CN");
+const KIND={chat:"提问",ink:"手写识别",trans:"外刊翻译",remember:"更新记忆",sent:"句子翻译",gloss:"查词本句义",test:"测试连接"};const fmt=n=>Number(n||0).toLocaleString("zh-CN");
 async function usage(){const[s,d]=await api("/api/admin/usage");if(s!==200)return;const r=(a,b,c,e)=>`<tr><td style="padding:4px 0">${a}</td><td align="right">${b}</td><td align="right">${c}</td><td align="right">${e}</td></tr>`;
 $("ut").innerHTML=r("<b>范围</b>","<b>次数</b>","<b>输入</b>","<b>输出</b>")+[["今天",d.today],["近 7 天",d.week],["全部",d.all]].map(([n,x])=>r(n,fmt(x.calls),fmt(x.in),fmt(x.out))).join("")+d.by.map(x=>r((KIND[x.kind]||x.kind)+" · "+x.model,fmt(x.calls),fmt(x.in),fmt(x.out))).join("");
 $("uhint").textContent=d.since?"从 "+new Date(d.since*1000).toLocaleString("zh-CN")+" 开始记录":"还没有调用记录";$("usage").hidden=false}
