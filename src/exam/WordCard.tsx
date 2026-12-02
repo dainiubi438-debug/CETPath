@@ -37,11 +37,11 @@ import { MarkWord } from "./cardParts";
  */
 
 const GAP = 8; // 卡片和要让开的原文之间
-// 和 scripts/build_gloss.py 的 STOP 保持一致：这些词不显示本句义，离线也不算
+// 这些词不显示本句义。scripts/build_gloss.py 的 STOP 是它再加上助动词和情态动词（离线不算，作实义词时这里照样现场给）
 const FUNCTION_WORDS = new Set(
   ("the a an and or but nor of to in on at for with by from as is are was were be been being am it its this that these those " +
-    "he she they we you i his her their our your my me him them us not no do does did have has had will would can could " +
-    "should may might must shall than what which who whom whose when where why how up out off about into over down away back through upon").split(" "),
+    "he she they we you i his her their our your my me him them us not no " +
+    "than what which who whom whose when where why how up out off about into over down away back through upon").split(" "),
 );
 const EDGE = 8; // 卡片和可见区域边缘之间
 const MAX_H = 460;

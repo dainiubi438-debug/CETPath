@@ -32,7 +32,7 @@ VERSION = 1
 
 WORD = re.compile(r"[A-Za-z]+(?:['’-][A-Za-z]+)*")
 CJK = re.compile(r"[\u4e00-\u9fff]")
-# 和 WordCard.tsx 的 FUNCTION_WORDS 保持一致：这些词卡片上不显示本句义，也就不用算
+# WordCard.tsx 的 FUNCTION_WORDS（卡片上不显示本句义）再加上助动词和情态动词：它们多半是助动词，作实义词时卡片现场问 AI
 STOP = set(
     "the a an and or but nor of to in on at for with by from as is are was were be been being am it its this that these those "
     "he she they we you i his her their our your my me him them us not no do does did have has had will would can could "
@@ -129,7 +129,7 @@ def load_pool(path=POOL):
 
 
 def _T():
-    """build_trans 的列句子函数（乱码检测要 OpenCV：pip install opencv-python-headless）"""
+    """build_trans 的列句子函数。乱码检测会加载 align_transcripts，要 PyMuPDF、numpy、OpenCV：pip install pymupdf numpy opencv-python-headless"""
     sys.path.insert(0, str(ROOT / "scripts"))
     import build_trans as T
 
