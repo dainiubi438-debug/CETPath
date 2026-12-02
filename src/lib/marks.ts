@@ -13,7 +13,7 @@ export const COLORS = {
     { id: "red", label: "红", value: "#d0342c" },
     { id: "blue", label: "蓝", value: "#1559c4" },
     { id: "ink", label: "黑", value: "#1f2a3d" },
-    { id: "green", label: "绿", value: "#1d8a4e" },
+    { id: "forest", label: "绿", value: "#1d8a4e" },
     { id: "orange", label: "橙", value: "#e0701a" },
     { id: "purple", label: "紫", value: "#7b3fc6" },
     { id: "brown", label: "棕", value: "#8a5a2b" },
