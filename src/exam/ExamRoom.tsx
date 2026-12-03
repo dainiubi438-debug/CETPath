@@ -183,7 +183,13 @@ pdfjs.GlobalWorkerOptions.workerSrc = `${workerUrl}?mime=js`;
 const PAGE_WIDTH = 860; // 100% 时卷面宽度（px）
 const MIN_WIDTH = 760; // 平板竖屏 768 起
 const PALM_MS = 500; // 抬笔后这么久内手指轻点不算（多半是手掌）
-const PALM_SIZE = 44; // 接触面比这大（CSS 像素）的是手掌
+const PALM_SIZE = 44; // 刚用过笔时，接触面比这大（CSS 像素）的是手掌
+const PEN_RECENT_MS = 5000; // 抬笔超过这么久，不再按接触面大小认手掌：有的平板手指接触面就报得很大
+/** 手指这一下多半是手掌：笔正在写、刚抬笔，或刚用过笔且接触面很大 */
+function palmTouch(e: PointerEvent) {
+  const since = Date.now() - gesture.penAt;
+  return gesture.penDown || since < PALM_MS || (since < PEN_RECENT_MS && Math.max(e.width, e.height) > PALM_SIZE);
+}
 const INK_TOOLS = new Set<Tool>(["pen", "highlight", "underline", "eraser"]);
 const PEN_TAP_PX = 6; // 笔尖落在按钮上，挪动不到这么远就抬起，算点按钮
 const HINT_KEY = "yz.examHintSeen"; // 底部"怎么选答案、查词"的提示只在第一次做题时出
@@ -1303,14 +1309,14 @@ export function ExamRoom({
         down.multi = true;
         return;
       }
-      down = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), multi: false, palm: Math.max(e.width, e.height) > PALM_SIZE };
+      down = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), multi: false, palm: palmTouch(e) };
     };
     const onUp = (e: PointerEvent) => {
       if (e.pointerType !== "touch" || down?.id !== e.pointerId) return;
       const d = down;
       down = null;
       if (d.multi || gesture.pinching || e.defaultPrevented || toolRef.current === "note") return;
-      if (d.palm || gesture.penDown || Date.now() - gesture.penAt < PALM_MS) {
+      if (d.palm || palmTouch(e)) {
         gesture.touchLookupAt = Date.now(); // 随后浏览器补发的 click 也不能让单词层查词
         return;
       }
@@ -1340,7 +1346,7 @@ export function ExamRoom({
       const btn = (e.target as Element | null)?.closest?.<HTMLElement>("[data-pen-through]");
       if (!btn) return;
       const pen = e.pointerType === "pen" && INK_TOOLS.has(toolRef.current);
-      const palm = e.pointerType === "touch" && (gesture.penDown || Date.now() - gesture.penAt < PALM_MS || Math.max(e.width, e.height) > PALM_SIZE);
+      const palm = e.pointerType === "touch" && palmTouch(e);
       if (!pen && !palm) return;
       e.preventDefault();
       e.stopPropagation();
