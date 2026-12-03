@@ -219,8 +219,12 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
     } else if (out === "miss") {
       chain.current = chain.current.then(() => addFragility(item.word)).catch(() => {});
     }
-    if (s.focus + 1 < s.rows.length) {
-      s.focus += 1;
+    // 下一行：往下找还没判的；跳着点过的话，再回头找上面漏下的
+    const open = (i: number) => !s.marks.has(s.rows[i].word);
+    const below = s.rows.findIndex((_, i) => i > s.focus && open(i));
+    const next = below >= 0 ? below : s.rows.findIndex((_, i) => open(i));
+    if (next >= 0) {
+      s.focus = next;
       s.revealed = false;
       s.focusAt = performance.now();
       render();
@@ -230,6 +234,25 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
     render();
     return true;
   }, [endPass]);
+
+  /** 点了别的行：焦点直接跳过去，从这行开始计时。已经判过的行跳不过去，返回 false */
+  const focusRow = useCallback(
+    (i: number): boolean => {
+      const s = S.current;
+      if (!s || s.done || !s.rows[i]) return false;
+      if (i === s.focus) return true;
+      if (s.marks.has(s.rows[i].word)) return false;
+      // 看过中文再跳走，这一行就算没认出来
+      if (s.revealed && judge()) return false;
+      if (s.marks.has(s.rows[i].word)) return false;
+      s.focus = i;
+      s.revealed = false;
+      s.focusAt = performance.now();
+      render();
+      return true;
+    },
+    [judge],
+  );
 
   // 停到 2 秒还没动作，自动揭开中文
   const s = S.current;
@@ -306,6 +329,10 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
   };
   const onDown = (e: RPointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
+    const row = rowAt(e.clientY);
+    const s0 = S.current;
+    // 按在这一遍已经判过的行上：不揭开也不判别的行
+    if (s0 && row < s0.rows.length && !focusRow(row)) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     touch.current = e.pointerType !== "mouse";
     drag.current = {
@@ -314,7 +341,7 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
       y: e.clientY,
       y0: e.clientY,
       t0: performance.now(),
-      row: rowAt(e.clientY),
+      row,
       hold: null,
       locked: false,
     };
@@ -336,13 +363,17 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
       d.y = e.clientY;
       armHold();
     }
+    // 手指离开哪一行，只判那一行；进到的行没判过，焦点就跟过去
     while (r > d.row) {
+      const left = d.row;
       d.row += 1;
-      if (judge()) {
+      const cur = S.current;
+      if (cur && cur.focus === left && judge()) {
         d.locked = true; // 一遍滑完，抬手再滑下一遍
         if (d.hold) clearTimeout(d.hold);
         break;
       }
+      focusRow(d.row);
     }
   };
   const onUp = (e: RPointerEvent<HTMLDivElement>) => {
@@ -529,7 +560,10 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
                     <button
                       type="button"
                       tabIndex={-1}
-                      onClick={() => speak(q.word)}
+                      onClick={() => {
+                        focusRow(i);
+                        speak(q.word);
+                      }}
                       className={cn("flex min-w-0 items-baseline gap-1.5 pr-2 text-left", focus ? "text-[var(--ink)]" : "text-[var(--ink-700)]")}
                     >
                       <span className={cn("serif truncate leading-none sm:text-[18px]", q.word.length > 9 ? "text-[15px]" : "text-[17px]", focus ? "font-bold" : "font-semibold")}>
