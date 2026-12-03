@@ -693,7 +693,11 @@ export function ExamRoom({
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then(
         (d: { pages: PdfWordsPage[] }) => {
-          void oldWordsCopies(wordsUrl).then((o) => o && Promise.all(o.reqs.map((r) => o.cache.delete(r)))).catch(() => {});
+          void oldWordsCopies(wordsUrl)
+            .then(async (o) => {
+              if (o && (await o.cache.match(wordsUrl))) await Promise.all(o.reqs.map((r) => o.cache.delete(r)));
+            })
+            .catch(() => {});
           return d;
         },
         async (e: Error) => {
