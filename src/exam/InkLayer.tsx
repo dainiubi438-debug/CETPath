@@ -66,6 +66,10 @@ const CURSORS: Record<Tool, string> = {
 
 /** 平板上用过手写笔之后，手指只用来滚动卷面；手写笔正在写时，手掌碰到屏幕不算 */
 const stylus = { seen: false, down: false };
+// 笔在别处抬起（笔划进按钮、指针没捕获上、笔记层中途卸掉）也要放开，不然手指再也拖不动卷面
+if (typeof window !== "undefined")
+  for (const t of ["pointerup", "pointercancel"])
+    window.addEventListener(t, (e) => (e as globalThis.PointerEvent).pointerType === "pen" && (stylus.down = false), true);
 
 type Pt = [number, number, number];
 type Seg = [number, number, number, number];

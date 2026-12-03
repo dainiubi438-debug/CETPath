@@ -112,6 +112,18 @@ class RangeLoader extends pdfjs.PDFDataRangeTransport {
  */
 const PDF_ASSETS = { cMapUrl: "/pdfjs/cmaps/", cMapPacked: true, standardFontDataUrl: "/pdfjs/standard_fonts/" };
 
+/** 离线缓存里这份单词数据的旧版本（换了 ?v= 的）：新版拿到前先留着，离线时还能用旧的打开卷子 */
+async function oldWordsCopies(url: string) {
+  if (typeof caches === "undefined") return null;
+  const u = new URL(url, location.href);
+  const cache = await caches.open("paper-data");
+  const reqs = (await cache.keys()).filter((r) => {
+    const x = new URL(r.url);
+    return x.pathname === u.pathname && x.search !== u.search;
+  });
+  return { cache, reqs };
+}
+
 let cachePurgeDone = false;
 async function purgeStalePaperCaches() {
   if (cachePurgeDone) return;
@@ -123,7 +135,7 @@ async function purgeStalePaperCaches() {
       await Promise.all([...SQUISH_FIXED_PDFS].map((id) => contentCache.delete(`/papers/pdf/${id}.pdf`)));
       localStorage.setItem("yz.pdfSquishFixedV2", "1");
     }
-    if (localStorage.getItem("yz.wordsAlignFixedV3") !== "1") {
+    if (localStorage.getItem("yz.wordsAlignFixedV4") !== "1") {
       const dataCache = await caches.open("paper-data");
       const reqs = await dataCache.keys();
       await Promise.all(
@@ -131,13 +143,12 @@ async function purgeStalePaperCaches() {
           .filter((req) => {
             const u = new URL(req.url);
             return (
-              (/^\/papers\/pdf\/[^/]+\.words\.json$/.test(u.pathname) && u.search !== "?v=3") ||
-              (/^\/papers\/[^/]+\.json$/.test(u.pathname) && u.search !== "?v=2")
+              /^\/papers\/[^/]+\.json$/.test(u.pathname) && u.search !== "?v=2"
             );
           })
           .map((req) => dataCache.delete(req)),
       );
-      localStorage.setItem("yz.wordsAlignFixedV3", "1");
+      localStorage.setItem("yz.wordsAlignFixedV4", "1");
     }
   } catch {
     /* ignore storage errors */
@@ -183,8 +194,12 @@ pdfjs.GlobalWorkerOptions.workerSrc = `${workerUrl}?mime=js`;
 const PAGE_WIDTH = 860; // 100% 时卷面宽度（px）
 const MIN_WIDTH = 760; // 平板竖屏 768 起
 const PALM_MS = 500; // 抬笔后这么久内手指轻点不算（多半是手掌）
-const PALM_SIZE = 44; // 接触面比这大（CSS 像素）的是手掌
+/** 手指这一下多半是手掌：笔正在写或刚抬笔。不看接触面大小：有的平板手指一按就报 50px，和手掌分不开 */
+function palmTouch() {
+  return gesture.penDown || Date.now() - gesture.penAt < PALM_MS;
+}
 const INK_TOOLS = new Set<Tool>(["pen", "highlight", "underline", "eraser"]);
+const PEN_TAP_PX = 6; // 笔尖落在按钮上，挪动不到这么远就抬起，算点按钮
 const HINT_KEY = "yz.examHintSeen"; // 底部"怎么选答案、查词"的提示只在第一次做题时出
 const DOCK_KEY = "yz.dockTab"; // 停靠区上次开的标签（只是记住个习惯，存在浏览器里，取不到就算了）
 const DOCK_TABS: DockTab[] = ["sheet", "listen", "explain", "write", "notes", "vocab", "syntax", "ask"];
@@ -673,8 +688,25 @@ export function ExamRoom({
       },
       (e: Error) => !cancelled && setError(`原卷加载失败：${e.message}`),
       );
-    fetch(paper.pdf.words)
+    const wordsUrl = paper.pdf.words;
+    fetch(wordsUrl)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then(
+        (d: { pages: PdfWordsPage[] }) => {
+          void oldWordsCopies(wordsUrl)
+            .then(async (o) => {
+              if (o && (await o.cache.match(wordsUrl))) await Promise.all(o.reqs.map((r) => o.cache.delete(r)));
+            })
+            .catch(() => {});
+          return d;
+        },
+        async (e: Error) => {
+          const o = await oldWordsCopies(wordsUrl).catch(() => null);
+          const hit = o?.reqs.length ? await o.cache.match(o.reqs[0]) : undefined;
+          if (!hit) throw e;
+          return (await hit.json()) as { pages: PdfWordsPage[] };
+        },
+      )
       .then(
         (d: { pages: PdfWordsPage[] }) => !cancelled && setPages(d.pages),
         (e: Error) => !cancelled && setError(`单词数据加载失败：${e.message}`),
@@ -1291,7 +1323,7 @@ export function ExamRoom({
   toolRef.current = tool;
   const lookupRef = useRef(lookupAt);
   lookupRef.current = lookupAt;
-  // 笔正在写、刚抬笔不到 PALM_MS，或接触面很大（手掌）时，手指轻点不查词
+  // 手指这一下多半是手掌（见 palmTouch）时不查词
   useEffect(() => {
     if (!stage) return;
     // 接触面大小按下时才准，抬起时浏览器常报 1
@@ -1302,14 +1334,14 @@ export function ExamRoom({
         down.multi = true;
         return;
       }
-      down = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), multi: false, palm: Math.max(e.width, e.height) > PALM_SIZE };
+      down = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), multi: false, palm: palmTouch() };
     };
     const onUp = (e: PointerEvent) => {
       if (e.pointerType !== "touch" || down?.id !== e.pointerId) return;
       const d = down;
       down = null;
       if (d.multi || gesture.pinching || e.defaultPrevented || toolRef.current === "note") return;
-      if (d.palm || gesture.penDown || Date.now() - gesture.penAt < PALM_MS) {
+      if (d.palm || palmTouch()) {
         gesture.touchLookupAt = Date.now(); // 随后浏览器补发的 click 也不能让单词层查词
         return;
       }
@@ -1329,34 +1361,50 @@ export function ExamRoom({
     };
   }, [stage]);
 
-  // 卷面上的按钮（题号圈、作答圈、播放键）：用笔、高亮、下划线、橡皮时，笔尖落在上面当成在写字，转给这一页的笔记层；
-  // 笔正在写或刚写完时，手掌碰到它们也不算
+  // 卷面上的按钮（题号圈、作答圈、播放键）：用笔、高亮、下划线、橡皮时，笔尖点一下照常按按钮；
+  // 笔尖落在上面再划开，当成在写字，从落笔的地方转给这一页的笔记层；笔正在写或刚写完时，手掌碰到它们也不算
   useEffect(() => {
     let swallowUntil = 0;
+    let held: { down: PointerEvent; btn: HTMLElement; hit: HTMLElement } | null = null;
     const onDown = (e: PointerEvent) => {
       if (e.pointerType === "pen") gesture.penDown = true;
-      const btn = (e.target as Element | null)?.closest?.("[data-pen-through]");
+      const btn = (e.target as Element | null)?.closest?.<HTMLElement>("[data-pen-through]");
       if (!btn) return;
       const pen = e.pointerType === "pen" && INK_TOOLS.has(toolRef.current);
-      const palm = e.pointerType === "touch" && (gesture.penDown || Date.now() - gesture.penAt < PALM_MS || Math.max(e.width, e.height) > PALM_SIZE);
+      const palm = e.pointerType === "touch" && palmTouch();
       if (!pen && !palm) return;
       e.preventDefault();
       e.stopPropagation();
       swallowUntil = Date.now() + 800;
-      if (!pen) return;
+      // 点一下按的是笔尖下面那个按钮（播放键外面包着一层带 data-pen-through 的 div）
+      if (pen && e.button === 0) held = { down: e, btn, hit: (e.target as Element).closest<HTMLElement>("button") ?? btn };
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!held || held.down.pointerId !== e.pointerId) return;
+      const { down, btn } = held;
+      if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < PEN_TAP_PX) return;
+      held = null;
       const surface = btn.closest("[id^=pdf-page-]")?.querySelector<HTMLElement>("[data-ink-surface]");
       if (!surface) return;
-      surface.dispatchEvent(new PointerEvent("pointerdown", e));
+      surface.dispatchEvent(new PointerEvent("pointerdown", down));
       try {
         surface.setPointerCapture(e.pointerId);
       } catch {
         // 指针已经抬起
       }
+      surface.dispatchEvent(new PointerEvent("pointermove", e));
     };
     const onUp = (e: PointerEvent) => {
       if (e.pointerType !== "pen") return;
       gesture.penDown = false;
       gesture.penAt = Date.now();
+      if (held?.down.pointerId !== e.pointerId) return;
+      const { hit } = held;
+      held = null;
+      if (e.type !== "pointerup") return;
+      swallowUntil = 0;
+      hit.click();
+      swallowUntil = Date.now() + 800; // 浏览器随后补发的那次 click 不再按第二下
     };
     const onClick = (e: MouseEvent) => {
       if (Date.now() > swallowUntil || !(e.target as Element | null)?.closest?.("[data-pen-through]")) return;
@@ -1364,11 +1412,13 @@ export function ExamRoom({
       e.stopPropagation();
     };
     addEventListener("pointerdown", onDown, true);
+    addEventListener("pointermove", onMove, true);
     addEventListener("pointerup", onUp, true);
     addEventListener("pointercancel", onUp, true);
     addEventListener("click", onClick, true);
     return () => {
       removeEventListener("pointerdown", onDown, true);
+      removeEventListener("pointermove", onMove, true);
       removeEventListener("pointerup", onUp, true);
       removeEventListener("pointercancel", onUp, true);
       removeEventListener("click", onClick, true);

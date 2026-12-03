@@ -301,7 +301,7 @@ export function loadPaper(id: string): Promise<Paper> {
         paper.pdf = { ...paper.pdf, src: `${paper.pdf.src}?v=2` };
       }
       if (paper.pdf?.words && !paper.pdf.words.includes("?")) {
-        paper.pdf = { ...paper.pdf, words: `${paper.pdf.words}?v=3` };
+        paper.pdf = { ...paper.pdf, words: `${paper.pdf.words}?v=4` };
       }
       const ex = await explain;
       if (ex) applyExplain(paper, ex);
