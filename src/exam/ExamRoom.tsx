@@ -123,7 +123,7 @@ async function purgeStalePaperCaches() {
       await Promise.all([...SQUISH_FIXED_PDFS].map((id) => contentCache.delete(`/papers/pdf/${id}.pdf`)));
       localStorage.setItem("yz.pdfSquishFixedV2", "1");
     }
-    if (localStorage.getItem("yz.wordsAlignFixedV3") !== "1") {
+    if (localStorage.getItem("yz.wordsAlignFixedV4") !== "1") {
       const dataCache = await caches.open("paper-data");
       const reqs = await dataCache.keys();
       await Promise.all(
@@ -131,13 +131,13 @@ async function purgeStalePaperCaches() {
           .filter((req) => {
             const u = new URL(req.url);
             return (
-              (/^\/papers\/pdf\/[^/]+\.words\.json$/.test(u.pathname) && u.search !== "?v=3") ||
+              (/^\/papers\/pdf\/[^/]+\.words\.json$/.test(u.pathname) && u.search !== "?v=4") ||
               (/^\/papers\/[^/]+\.json$/.test(u.pathname) && u.search !== "?v=2")
             );
           })
           .map((req) => dataCache.delete(req)),
       );
-      localStorage.setItem("yz.wordsAlignFixedV3", "1");
+      localStorage.setItem("yz.wordsAlignFixedV4", "1");
     }
   } catch {
     /* ignore storage errors */
