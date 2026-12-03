@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate, useParams } from "react-router";
 import { Microphone, PaperPlaneTilt, Play, Pause, Sparkle, Star, Trash, CaretLeft, CaretRight } from "@phosphor-icons/react";
 import { AgentActivate } from "@/components/AgentActivate";
 import { Markdown } from "@/components/Markdown";
 import { bumpDay, db } from "@/lib/db";
 import { agentHeaders, streamChat, useAgentState, type ChatMsg } from "@/lib/agent";
+import { quizOf, runTool } from "@/lib/agentTools";
 import { useSettings } from "@/lib/settings";
+import { AgentQuiz } from "@/exam/AgentQuiz";
+import { AgentVisual, VISUAL_TOOLS } from "@/exam/AgentVisuals";
 import { WordCard } from "@/exam/WordCard";
 import type { TransLookup } from "@/lib/trans";
 import type { WordClick } from "@/components/WordText";
@@ -439,22 +443,41 @@ function SpeakingPracticeScreen({
     return recUrlsRef.current.get(r.id)!;
   };
 
+  const sentPendingRef = useRef<Set<string>>(new Set());
   const lookupTrans: TransLookup = useCallback(
     (sentence: string) => {
       const k = sentence.trim();
       if (sentTransCache[k] !== undefined) return { ready: true, text: sentTransCache[k] || null };
-      fetch("/api/agent/sent", {
-        method: "POST",
-        headers: agentHeaders(true),
-        body: JSON.stringify({ sentence: k }),
-      })
-        .then((r) => (r.ok ? r.json() : { zh: "" }))
-        .then((d: { zh?: string }) => setSentTransCache((prev) => ({ ...prev, [k]: d.zh ?? "" })))
-        .catch(() => setSentTransCache((prev) => ({ ...prev, [k]: "" })));
+      if (!sentPendingRef.current.has(k)) {
+        sentPendingRef.current.add(k);
+        fetch("/api/agent/sent", {
+          method: "POST",
+          headers: agentHeaders(true),
+          body: JSON.stringify({ sentence: k }),
+        })
+          .then((r) => (r.ok ? r.json() : { zh: "" }))
+          .then((d: { zh?: string }) => setSentTransCache((prev) => ({ ...prev, [k]: d.zh ?? "" })))
+          .catch(() => setSentTransCache((prev) => ({ ...prev, [k]: "" })))
+          .finally(() => sentPendingRef.current.delete(k));
+      }
       return { ready: false, text: null };
     },
     [sentTransCache],
   );
+
+  const wordCardHit = useMemo<WordClick | null>(
+    () => (wordHit ? { word: wordHit.word, sentence: wordHit.sentence, rect: wordHit.rect } : null),
+    [wordHit],
+  );
+  const wordCardCtx = useMemo(
+    () => (wordHit ? { tokens: wordHit.tokens, at: wordHit.tokenIndex } : null),
+    [wordHit],
+  );
+  const wordCardAnchor = useCallback(() => (wordHit ? { word: wordHit.rect, avoid: wordHit.rect } : null), [wordHit]);
+  const wordCardBounds = useCallback(() => new DOMRect(0, 0, window.innerWidth, window.innerHeight), []);
+  const wordCardSource = useMemo(() => ({ paperId: `ielts:oral-${topic.id}`, paperTitle: `雅思口语 · ${topic.name}` }), [topic.id, topic.name]);
+  const onWordLookedUp = useCallback(() => void bumpDay({ lookups: 1 }), []);
+  const onWordClose = useCallback(() => setWordHit(null), []);
 
   const askIeltsExaminer = async (userReply?: string) => {
     if (!q || aiBusy) return;
@@ -468,14 +491,7 @@ function SpeakingPracticeScreen({
       ? { role: "user", content: userReply }
       : {
           role: "user",
-          content: `请以雅思口语考官（IELTS Part ${q.part}）身份点评我的英文作答（中文点评、英文保留原文）：
-1. 预估 Band 分档与四维简评（FC / LR / GRA / 切题度）
-2. 最关键的 2–3 处用词或语法纠错
-3. Band 7.5+ 地道自然改写版
-4. 给 1 个考官追问（英文），供我继续对练。
-
-【题目】${q.question}
-【我的作答】${answerText}`,
+          content: `请以雅思口语考官（IELTS Part ${q.part}）身份，调用 show_writing_review（kind: "speaking"）按 FC / LR / GRA / 切题度四项标准给出预估 Band 分档、逐句红笔纠错与 Band 7.5+ 地道自然改写版，并在文字回答最后给出 1 个英文考官追问供我继续对练。`,
         };
 
     const nextHistory = userReply ? [...chatMsgs, promptMsg] : [promptMsg];
@@ -488,16 +504,32 @@ function SpeakingPracticeScreen({
     abortRef.current = ctrl;
 
     try {
-      await streamChat(
+      const res = await streamChat(
         nextHistory,
         {
           paper: `雅思口语 Part ${q.part} · ${topic.name}`,
-          sentence: q.question,
+          sentence: "",
+          scenario: "speaking",
+          writingPrompt: q.question,
+          writingDraft: answerText,
+          referenceAnswer: q.answer,
           question: q.question,
         },
         (partial) => setChatMsgs([...nextHistory, { role: "assistant", content: partial }]),
         ctrl.signal,
+        true,
       );
+      const assistantMsg: ChatMsg = {
+        role: "assistant",
+        content: res.text,
+        ...(res.calls.length ? { calls: res.calls } : {}),
+      };
+      const toolMsgs: ChatMsg[] = [];
+      for (const c of res.calls) {
+        const r = await runTool(c.name, c.args, {});
+        toolMsgs.push({ role: "tool", callId: c.id, label: r.label, content: r.result });
+      }
+      setChatMsgs([...nextHistory, assistantMsg, ...toolMsgs]);
     } catch (e) {
       if ((e as { name?: string })?.name !== "AbortError") {
         setAiErr((e as Error)?.message || "AI 考官响应失败，请稍后重试。");
@@ -762,19 +794,42 @@ function SpeakingPracticeScreen({
               {aiErr && <p className="text-[13px] text-[var(--red)]">{aiErr}</p>}
               {chatMsgs.length > 0 && (
                 <div className="space-y-3 rounded-[10px] border border-[var(--line-soft)] bg-[var(--paper-50)] p-4 text-[14px]">
-                  {chatMsgs.map((m, idx) =>
-                    idx === 0 && m.role === "user" ? null : (
-                      <div
-                        key={idx}
-                        className={cn(
-                          "rounded-[9px] px-3 py-2",
-                          m.role === "user" ? "ml-auto max-w-[88%] bg-[var(--blue)] text-white" : "bg-white text-[var(--ink)] shadow-xs",
+                  {chatMsgs.map((m, idx) => {
+                    if ((idx === 0 && m.role === "user") || m.role === "tool") return null;
+                    if (m.role === "user") {
+                      return (
+                        <div
+                          key={idx}
+                          className="ml-auto w-fit max-w-[88%] rounded-[14px] rounded-br-[4px] bg-[var(--blue-tint)] px-3.5 py-2 text-[14px] text-[var(--ink)]"
+                        >
+                          {m.content}
+                        </div>
+                      );
+                    }
+                    const hasCards = Boolean(
+                      m.calls?.some((c) => VISUAL_TOOLS.has(c.name) || c.name === "show_quiz"),
+                    );
+                    return (
+                      <div key={idx} className="space-y-2">
+                        {m.calls?.map((c) => {
+                          const quiz = c.name === "show_quiz" ? quizOf(c) : null;
+                          if (quiz) return <AgentQuiz key={c.id} quiz={quiz} />;
+                          return VISUAL_TOOLS.has(c.name) ? (
+                            <AgentVisual
+                              key={c.id}
+                              call={c}
+                              paper={{ id: `ielts:oral-${topic.id}`, title: `雅思口语 · ${topic.name}` }}
+                            />
+                          ) : null;
+                        })}
+                        {(m.content || !hasCards) && (
+                          <div className="rounded-[10px] bg-white px-3.5 py-2.5 text-[var(--ink)] ring-1 ring-[var(--line-soft)]">
+                            <Markdown text={m.content || "考官正在打分并生成 Band 7.5+ 精修卡…"} />
+                          </div>
                         )}
-                      >
-                        {m.role === "assistant" ? <Markdown text={m.content || "考官正在打分并撰写改写建议…"} /> : m.content}
                       </div>
-                    ),
-                  )}
+                    );
+                  })}
                   {!aiBusy && (
                     <div className="flex items-center gap-2 pt-1">
                       <input
@@ -820,18 +875,21 @@ function SpeakingPracticeScreen({
         )}
       </div>
 
-      {allowLookup && wordHit && (
-        <WordCard
-          hit={{ word: wordHit.word, sentence: wordHit.sentence, rect: wordHit.rect } satisfies WordClick}
-          ctx={{ tokens: wordHit.tokens, at: wordHit.tokenIndex }}
-          anchor={() => ({ word: wordHit.rect, avoid: wordHit.rect })}
-          bounds={() => new DOMRect(0, 0, window.innerWidth, window.innerHeight)}
-          source={{ paperId: `ielts:oral-${topic.id}`, paperTitle: `雅思口语 · ${topic.name}` }}
-          trans={lookupTrans}
-          onLookedUp={() => void bumpDay({ lookups: 1 })}
-          onClose={() => setWordHit(null)}
-        />
-      )}
+      {allowLookup &&
+        wordCardHit &&
+        createPortal(
+          <WordCard
+            hit={wordCardHit}
+            ctx={wordCardCtx}
+            anchor={wordCardAnchor}
+            bounds={wordCardBounds}
+            source={wordCardSource}
+            trans={lookupTrans}
+            onLookedUp={onWordLookedUp}
+            onClose={onWordClose}
+          />,
+          document.body,
+        )}
     </div>
   );
 }

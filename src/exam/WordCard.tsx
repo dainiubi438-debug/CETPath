@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { BookmarkSimple, BracketsSquare, CaretDown, Check, Lightbulb, Plus, Sparkle, SpeakerHigh, Translate, TreeStructure, X } from "@phosphor-icons/react";
+import { useAgentEnabled } from "@/lib/agent";
+import { findContextPhrase, getCachedContextPhrase, loadContextPhrases, lookupContextPhraseOnline, normalizePhraseKey, type ContextPhraseFile } from "@/lib/contextPhrases";
 import { db } from "@/lib/db";
 import { lookup, phonetic, TAG_LABELS, translationLines, type LookupResult } from "@/lib/dict";
 import { addToVocab, removeFromVocab } from "@/lib/learning";
@@ -91,7 +93,25 @@ function useOnline(word: string, need: boolean) {
 }
 
 /** 一条短语：短语、意思、出处小字，右边"加入生词本"（释义一起存） */
-function PhraseRow({ phrase, trans, from, between, sentence, source }: { phrase: string; trans: string; from?: string; between?: string; sentence: string; source?: LookupSource }) {
+function PhraseRow({
+  phrase,
+  trans,
+  from,
+  contextual,
+  dictTrans,
+  between,
+  sentence,
+  source,
+}: {
+  phrase: string;
+  trans: string;
+  from?: string;
+  contextual?: boolean;
+  dictTrans?: string;
+  between?: string;
+  sentence: string;
+  source?: LookupSource;
+}) {
   // 隔开的动词短语显示成 cut … down to；记进生词本用词典写法 cut down to
   const plain = phrase.replace(/\s*…\s*/g, " ");
   const key = plain.toLowerCase();
@@ -102,11 +122,20 @@ function PhraseRow({ phrase, trans, from, between, sentence, source }: { phrase:
   };
   return (
     <div className="flex items-start gap-2">
-      <p className="min-w-0 flex-1 leading-[1.55]">
+      <p className="min-w-0 flex-1 leading-[1.55]" title={dictTrans && dictTrans !== trans ? `词典常规释义：${dictTrans}` : undefined}>
         <span className="mr-1.5 inline-block rounded-[4px] bg-white px-1 align-[2px] text-[11px] leading-[18px] font-semibold text-[var(--blue)]">短语</span>
         <span className="serif mr-2 text-[17px] font-semibold text-[var(--ink)]">{phrase}</span>
-        <span className="text-[16px] text-[var(--ink)]">{shortTrans(trans)}</span>
-        {from && <span className="ml-1.5 text-[11px] text-[var(--ink-500)]">{from}</span>}
+        <span className="text-[16px] text-[var(--ink)]">{contextual ? trans : shortTrans(trans)}</span>
+        {from && (
+          <span
+            className={cn(
+              "ml-1.5 inline-block align-[1px] text-[11px]",
+              contextual ? "rounded-[4px] bg-white/80 px-1 leading-[17px] font-medium text-[var(--blue)]" : "text-[var(--ink-500)]",
+            )}
+          >
+            {from}
+          </span>
+        )}
         {between && <span className="mt-0.5 block text-[12px] text-[var(--ink-500)]">中间隔着 “{between}”</span>}
       </p>
       <button
@@ -182,17 +211,33 @@ export function WordCard({
   const word = alt ?? hit.word;
   const [result, roots] = useLookup(word, hit, onLookedUp);
   const online = useOnline(word, result === null || !!result?.parts);
+  const aiOn = useAgentEnabled();
+  const [ctxPhraseFile, setCtxPhraseFile] = useState<ContextPhraseFile | null | undefined>(undefined);
+  const [ctxOverrides, setCtxOverrides] = useState<Record<string, string>>({});
   const [more, setMore] = useState(false);
   const [showTrans, setShowTrans] = useState(false);
   const [phrases, setPhrases] = useState<PhraseHit[]>([]);
   // 选短语：这句词序列里选中的词（升序，可以不挨着：take … into account）；null 是没在选
   const [pick, setPick] = useState<number[] | null>(null);
-  const [picked, setPicked] = useState<{ phrase: string; trans: string; from: string } | null | undefined>(undefined);
+  const [picked, setPicked] = useState<{ phrase: string; trans: string; from: string; contextual?: boolean; dictTrans?: string } | null | undefined>(undefined);
+  useEffect(() => {
+    let cancelled = false;
+    if (!source?.paperId) {
+      setCtxPhraseFile(null);
+      return;
+    }
+    setCtxPhraseFile(undefined);
+    loadContextPhrases(source.paperId).then((f) => !cancelled && setCtxPhraseFile(f));
+    return () => {
+      cancelled = true;
+    };
+  }, [source?.paperId]);
   useEffect(() => {
     setMore(false);
     setShowTrans(false);
     setAlt(null);
     setPick(null);
+    setCtxOverrides({});
   }, [hit]);
   const transOpen = useRef(onTransOpen);
   transOpen.current = onTransOpen;
@@ -225,7 +270,29 @@ export function WordCard({
     };
   }, [ctx]);
 
-  // 选短语：选了两个词以上就查——先离线短语表（要正好是这一段），再有道
+  // 预生成语境释义未覆盖到的短语：如已启用 AI 助教，后台静默请求本句语境释义并缓存
+  useEffect(() => {
+    if (!phrases.length || !hit.sentence || ctxPhraseFile === undefined) return;
+    let cancelled = false;
+    for (const p of phrases) {
+      const k = normalizePhraseKey(p.phrase);
+      if (findContextPhrase(ctxPhraseFile, hit.sentence, p.phrase)) continue;
+      const cached = getCachedContextPhrase(hit.sentence, p.phrase);
+      if (cached) {
+        setCtxOverrides((prev) => (prev[k] === cached ? prev : { ...prev, [k]: cached }));
+        continue;
+      }
+      if (!aiOn) continue;
+      void lookupContextPhraseOnline(p.phrase, hit.sentence, p.trans).then((zh) => {
+        if (!cancelled && zh) setCtxOverrides((prev) => (prev[k] === zh ? prev : { ...prev, [k]: zh }));
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [phrases, hit.sentence, ctxPhraseFile, aiOn]);
+
+  // 选短语：选了两个词以上就查——优先预生成语境释义 → AI 语境释义 → 离线短语表 → 有道
   // 换到更短的句子时 pick 还没清（effect 在渲染后），序号可能越界
   const clean = (t: string | undefined) => (t ?? "").replace(/[^A-Za-z'’-]/g, "");
   const pickText = pick && ctx && pick.length > 1 ? pick.map((k) => clean(ctx.tokens[k])).filter(Boolean).join(" ") : "";
@@ -243,6 +310,19 @@ export function WordCard({
     if (!pickText || !ctx || !pick) return;
     (async () => {
       const local = (await findPhrases(ctx.tokens, pick[0], 12)).find((f) => f.pos.length === pick.length && f.pos.every((p, i) => p === pick[i]));
+      const shownPhrase = local?.phrase ?? pickShow;
+      if (hit.sentence) {
+        const pre =
+          findContextPhrase(ctxPhraseFile, hit.sentence, shownPhrase) ??
+          findContextPhrase(ctxPhraseFile, hit.sentence, pickText) ??
+          getCachedContextPhrase(hit.sentence, shownPhrase) ??
+          getCachedContextPhrase(hit.sentence, pickText);
+        if (pre) return { phrase: shownPhrase, trans: pre, from: "本句语境", contextual: true, dictTrans: local?.trans };
+        if (aiOn) {
+          const onlineCtx = await lookupContextPhraseOnline(pickText, hit.sentence, local?.trans);
+          if (onlineCtx) return { phrase: shownPhrase, trans: onlineCtx, from: "本句语境", contextual: true, dictTrans: local?.trans };
+        }
+      }
       if (local) return { phrase: local.phrase, trans: local.trans, from: "词典" };
       const r = await lookupOnline(pickText);
       return r?.entry.t ? { phrase: r.entry.w, trans: r.entry.t.replace(/\n/g, "；"), from: "有道" } : null;
@@ -254,7 +334,7 @@ export function WordCard({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pickText]);
+  }, [pickText, hit.sentence, ctxPhraseFile, aiOn]);
   // 点一个词加进来，再点一次去掉；可以跳着选
   const tapToken = (k: number) => setPick((p) => (!p ? [k] : p.includes(k) ? p.filter((x) => x !== k) : [...p, k].sort((a, b) => a - b)));
 
@@ -269,7 +349,8 @@ export function WordCard({
     else await addToVocab(vocabKey, source ? { ...source, sentence: hit.sentence } : undefined, onlineMain ? online!.entry : undefined);
   };
 
-  // 摆位置。内容的自然高度量里面那层；每次换词、开关译文/释义、认出短语，只自动滚一次卷面
+  // 摆位置：卡片绝不强行把点击的词拉到顶部。优先放在能完整放下的那一侧；两边都比卡片矮时放在更宽裕的一侧并让卡片内部滚动；
+  // 只有极端矮屏且上下都不足 MIN_H 时，才轻轻挪动刚好腾出 MIN_H 的距离
   const self = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<Place | null>(null);
@@ -280,7 +361,7 @@ export function WordCard({
   const recent = useRef<{ key: string; maxH: number; t: number }[]>([]);
   useLayoutEffect(() => {
     scrolled.current = false;
-  }, [hit, showTrans, more, phrases, pick, online]);
+  }, [hit, showTrans]);
   useLayoutEffect(() => {
     side.current = null;
     scrollingUntil.current = 0;
@@ -301,37 +382,39 @@ export function WordCard({
       const inner = content.firstElementChild?.getBoundingClientRect().height ?? 0;
       const natural = Math.min(Math.max(content.scrollHeight, Math.ceil(inner)), MAX_H);
       const hidden = word.bottom < b.top || word.top > b.bottom || word.right < b.left || word.left > b.right;
-      const roomBelow = b.bottom - avoid.bottom - GAP - EDGE;
-      const roomAbove = avoid.top - b.top - GAP - EDGE;
+      const roomBelow = Math.max(0, b.bottom - avoid.bottom - GAP - EDGE);
+      const roomAbove = Math.max(0, avoid.top - b.top - GAP - EDGE);
       let below: boolean;
       const kept = side.current;
       if (kept !== null && natural <= (kept ? roomBelow : roomAbove)) below = kept;
-      else if (kept && performance.now() < scrollingUntil.current) below = true; // 正在把卷面往上滚、给下面腾地方
+      else if (kept !== null && performance.now() < scrollingUntil.current) below = kept;
       else if (natural <= roomBelow && natural <= roomAbove) below = word.top + word.height / 2 < b.top + b.height / 2;
       else if (natural <= roomBelow) below = true;
       else if (natural <= roomAbove) below = false;
       else {
         below = kept !== null && Math.abs(roomBelow - roomAbove) < 48 ? kept : roomBelow >= roomAbove;
-        // 两边都放不下：把卷面滚一下，让原文往上走、下面腾出地方（原文不滚出可见区域顶上）
-        if (scroller && !scrolled.current && !hidden) {
-          const need = natural - roomBelow;
-          const can = avoid.top - b.top - EDGE - 4;
-          const delta = Math.min(need, can);
-          if (delta > 8) {
+        // 只有上下两侧都小于 MIN_H（极矮屏或整句过长）时才轻轻挪动最小距离，绝不把单词拉到顶部
+        const bestRoom = Math.max(roomBelow, roomAbove);
+        if (scroller && !scrolled.current && !hidden && bestRoom < MIN_H) {
+          const need = MIN_H - bestRoom;
+          const delta = below
+            ? Math.min(need, Math.max(0, avoid.top - b.top - EDGE - 24))
+            : -Math.min(need, Math.max(0, b.bottom - avoid.bottom - EDGE - 24));
+          if (Math.abs(delta) > 8) {
             scrolled.current = true;
-            scrollingUntil.current = performance.now() + 700;
+            scrollingUntil.current = performance.now() + 500;
             clearTimeout(settle);
-            settle = setTimeout(kick, 750); // 滚完（或滚到底也没腾够地方）再摆一次
+            settle = setTimeout(kick, 550);
             scroller.scrollBy({ top: delta, behavior: "smooth" });
-            below = true;
           }
         }
       }
       side.current = below;
       const room = below ? roomBelow : roomAbove;
-      const maxH = Math.max(MIN_H, Math.min(natural, room));
+      const maxH = Math.max(Math.min(MIN_H, b.height - EDGE * 2), Math.min(natural, room));
       const h = Math.min(natural, maxH);
-      const top = below ? avoid.bottom + GAP : avoid.top - GAP - h;
+      const rawTop = below ? avoid.bottom + GAP : avoid.top - GAP - h;
+      const top = Math.max(b.top + EDGE, Math.min(rawTop, b.bottom - EDGE - h));
       const cx = word.left + word.width / 2;
       const left = Math.max(b.left + EDGE, Math.min(cx - w / 2, b.right - EDGE - w));
       const arrow = Math.max(16, Math.min(cx - left, w - 16));
@@ -401,11 +484,27 @@ export function WordCard({
   const phraseFirst = phrases.length > 0 && FUNCTION_WORDS.has(hit.word.toLowerCase());
   const phraseBox = phrases.length > 0 && !pick && (
     <div className="mt-2.5 space-y-2 rounded-[10px] bg-[var(--blue-tint)] px-3 py-2 shadow-[inset_0_0_0_1px_var(--blue-line)]">
-      {phrases.map((p) => (
-        <div key={p.phrase} onPointerEnter={() => setHoverPhrase(p.pos)} onPointerLeave={() => setHoverPhrase(null)}>
-          <PhraseRow phrase={p.phrase} trans={p.trans} between={p.between} sentence={hit.sentence} source={source} />
-        </div>
-      ))}
+      {phrases.map((p) => {
+        const k = normalizePhraseKey(p.phrase);
+        const ctxZh =
+          (hit.sentence ? findContextPhrase(ctxPhraseFile, hit.sentence, p.phrase) : null) ??
+          ctxOverrides[k] ??
+          (hit.sentence ? getCachedContextPhrase(hit.sentence, p.phrase) : null);
+        return (
+          <div key={p.phrase} onPointerEnter={() => setHoverPhrase(p.pos)} onPointerLeave={() => setHoverPhrase(null)}>
+            <PhraseRow
+              phrase={p.phrase}
+              trans={ctxZh ?? p.trans}
+              from={ctxZh ? "本句语境" : undefined}
+              contextual={!!ctxZh}
+              dictTrans={ctxZh ? p.trans : undefined}
+              between={p.between}
+              sentence={hit.sentence}
+              source={source}
+            />
+          </div>
+        );
+      })}
     </div>
   );
 
@@ -649,7 +748,15 @@ export function WordCard({
                   </p>
                 ) : picked ? (
                   <div className="rounded-[8px] bg-[var(--blue-tint)] px-2.5 py-2">
-                    <PhraseRow phrase={picked.phrase} trans={picked.trans} from={picked.from} sentence={hit.sentence} source={source} />
+                    <PhraseRow
+                      phrase={picked.phrase}
+                      trans={picked.trans}
+                      from={picked.from}
+                      contextual={picked.contextual}
+                      dictTrans={picked.dictTrans}
+                      sentence={hit.sentence}
+                      source={source}
+                    />
                   </div>
                 ) : (
                   <div className="space-y-2">

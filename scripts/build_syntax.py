@@ -48,9 +48,9 @@ PART_ROLES = {
     "介词短语", "同位语", "插入语", "并列成分", "倒装", "强调句", "省略",
 }
 ROLES = MAIN_ROLES | PART_ROLES
-HEAD = re.compile(r"^(Passage (One|Two|Three)|Questions? \d|Section [ABC]|Part [IVX]+|Directions)", re.I)
-# 仔细阅读的固定指导语（"Each passage is followed by some questions…"）
-BOILER = re.compile(r"passages? in this section|each passage is followed by|there are \d+ choices|four choices marked|decide on the best choice|mark the corresponding letter|answer sheet", re.I)
+HEAD = re.compile(r"^(Passage (One|Two|Three)|Text [1-4]|Questions? \d|Section [ABCIVX]+|Part [ABCIVX]+|Directions)", re.I)
+# 仔细阅读/考研阅读的固定指导语（"Each passage is followed by some questions…"）
+BOILER = re.compile(r"passages? in this section|each passage is followed by|there are \d+ choices|four choices marked|decide on the best choice|mark the corresponding letter|answer sheet|read the following four texts|answer the questions after each text|read the following text carefully and then translate", re.I)
 EN_WORD = re.compile(r"[A-Za-z]+(?:['’][A-Za-z]+)?")
 CJK = re.compile(r"[一-鿿]")
 
@@ -75,23 +75,26 @@ def squash(t):
 
 
 def passage_head(pages, after):
-    """after (页, y) 之后第一个"Passage One/Two/Three"标题的 (页, y)；找不到返回 None"""
+    """after (页, y) 之后第一个"Passage One/Two/Three"或考研"Text 1/2/3/4"标题的 (页, y)；找不到返回 None"""
     p0, y0 = after
     for pno in range(p0, len(pages) + 1):
         w = pages[pno - 1]["w"]
         for i in range(len(w) - 1):
-            if w[i][0] == "Passage" and w[i + 1][0] in ("One", "Two", "Three") and (pno > p0 or w[i][2] >= y0):
+            is_cet = w[i][0] == "Passage" and w[i + 1][0] in ("One", "Two", "Three")
+            is_ky = w[i][0] == "Text" and w[i + 1][0] in ("1", "2", "3", "4")
+            if (is_cet or is_ky) and (pno > p0 or w[i][2] >= y0):
                 return (pno, w[i][2] - 1)
     return None
 
 
 def reading_groups(paper, pages):
     """[(题组, 起点 (页, y), 终点 (页, y))]：文章在卷面上的范围是从这一篇的起点到它第一题的题号之前。
-    起点：第一篇是这一部分的标题，后面的是上一篇最后一题之后的"Passage Two"标题（跳过上一篇的题干和选项，
-    多句的选项拆出来的后半句没有 A) 开头，不能按句子过滤）；找不到标题才退到上一篇最后一题的题号"""
+    支持四六级仔细阅读（reading）以及考研英语阅读（Text 1–4）和英译汉（Part C translation）。"""
     out = []
+    is_kaoyan = str(paper.get("exam") or "").startswith("kaoyan")
     for sec in paper["sections"]:
-        if sec.get("kind") != "reading":
+        kind = sec.get("kind")
+        if kind != "reading" and not (is_kaoyan and kind == "translation"):
             continue
         a = sec.get("anchor")
         prev = (a["page"], a["box"][1] - 2) if a else None
@@ -100,6 +103,13 @@ def reading_groups(paper, pages):
             if not qs or not g.get("questions"):
                 continue
             first, last = qs[0], qs[-1]
+            if kind == "translation":
+                # 考研英译汉：5 个划线句分散在全文里，整节文章从 anchor 到最后一道题下方
+                start = prev or (first["page"], 0)
+                end = (last["page"], last["box"][3] + 180)
+                out.append((g, start, end))
+                prev = end
+                continue
             end = (first["page"], first["box"][1] - 1)
             start = prev or (first["page"], 0)
             if out:

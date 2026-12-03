@@ -750,6 +750,19 @@ export function ListeningDrillPage() {
                 progress={progress}
                 onBack={backToCatalog}
                 onChangeSeg={(sid) => openSeg(pack.paper.id, sid)}
+                onAskLine={
+                  aiOn
+                    ? (sentence) =>
+                        setAskThread({
+                          id: `${sentenceKey(sentence)}:listen`,
+                          ctx: {
+                            paper: pack.paper.title,
+                            sentence,
+                            scenario: "listening",
+                          },
+                        })
+                    : undefined
+                }
               />
             )}
           </div>
@@ -777,6 +790,7 @@ export function ListeningDrillPage() {
                         ctx: {
                           paper: pack?.paper.title ?? `${targetMeta.short}听力精练`,
                           sentence: hit.sentence,
+                          scenario: "listening",
                           ...(word ? { word } : {}),
                         },
                       });
@@ -833,6 +847,7 @@ function SingleLineWorkbench({
   progress,
   onBack,
   onChangeSeg,
+  onAskLine,
 }: {
   pack: StudioPack;
   seg: StudioPack["segments"][number];
@@ -840,6 +855,7 @@ function SingleLineWorkbench({
   progress: ReturnType<typeof useStudioProgress>;
   onBack: () => void;
   onChangeSeg: (segId: string) => void;
+  onAskLine?: (sentence: string) => void;
 }) {
   const rec = useRecorder();
   const [linePos, setLinePos] = useState(0);
@@ -1362,6 +1378,17 @@ function SingleLineWorkbench({
                   className={cn("pill", showZh && "pill-on")}
                 >
                   译文
+                </button>
+              )}
+
+              {onAskLine && (viewMode === "text" || isChecked) && (
+                <button
+                  type="button"
+                  onClick={() => onAskLine(curLine.text)}
+                  className="pill inline-flex items-center gap-1 text-[var(--blue)]"
+                >
+                  <Sparkle className="size-3.5" weight="fill" />
+                  AI 精讲这句
                 </button>
               )}
             </div>

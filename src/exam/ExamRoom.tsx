@@ -36,7 +36,7 @@ import { Sparkle,
 } from "@phosphor-icons/react";
 import * as G from "@/grasso";
 import { db, memoryDb, type AttemptMode, type AttemptRow } from "@/lib/db";
-import { retryPath } from "@/lib/attempts";
+import { retryPath, updateAttempt } from "@/lib/attempts";
 import { allQuestions, findAudioLine, kindName, KIND_NAMES, SQUISH_FIXED_PDFS, type ExplainFields, type Group, type Paper, type PdfWordsPage, type Question, type Section, type SectionKind, type SectionRange } from "@/lib/papers";
 import { suggestMap } from "@/lib/report";
 import { colorValue, COLORS, colorTool, markBounds, PEN_SIZES, useMarkHistory, wordAt, type ColorTool, type MarkRow, type Tool } from "@/lib/marks";
@@ -1588,7 +1588,8 @@ export function ExamRoom({
     const at = new Map<string, { page: number; sid: number; y: number }>();
     const byPage = new Map<number, Map<number, number>>();
     if (!synFile || !pages) return { at, byPage };
-    const readingOnly = !!scope && scope.section.kind !== "reading";
+    const syntaxKindOk = !scope || scope.section.kind === "reading" || (paper.exam.startsWith("kaoyan") && scope.section.kind === "translation");
+    const readingOnly = !syntaxKindOk;
     const count = new Map<string, number>();
     pages.forEach((data, i) => {
       if (i + 1 < firstPage || i + 1 > lastPage) return;
@@ -1698,6 +1699,33 @@ export function ExamRoom({
     },
     [paper.title, synOf],
   );
+  const gradeWrite = useCallback(
+    (q: Question, kind: Section["kind"], draftText: string) => {
+      const clean = draftText.trim();
+      if (!clean) return;
+      void updateAttempt(attemptKey, (a) => (a.texts[q.id] = draftText), { mode });
+      const label = kindName(kind, paper.exam);
+      const isTrans = kind === "translation";
+      const sig = `${clean.length}:${sentenceKey(clean.slice(0, 80))}`;
+      setAgentThread({
+        id: `write:${attemptKey}:${q.id}:${sig}`,
+        ctx: {
+          paper: paper.title,
+          sentence: "",
+          scenario: "writing",
+          writingPrompt: q.stem,
+          writingDraft: clean,
+          referenceAnswer: q.reference,
+          question: isTrans
+            ? `请按${paper.title}（${label}）评分标准红笔批改我的译文，对照原题检查漏译、语序与搭配，给出预估分档、逐句精修和高分参考译文。`
+            : `请按${paper.title}（${label}）评分标准红笔批改我的这篇作答，给出预估分档、逐句红笔修改原因与升格高分范文。`,
+        },
+      });
+      setPanel(null);
+      setAgentOpen(true);
+    },
+    [attemptKey, mode, paper.exam, paper.title],
+  );
   // 右下角 Agent 默认聊整套卷：交卷后（练习模式选完就判）给它每题作答、对错和用时，交卷前只给进度
   const reviewReady = submitted || practice;
   const paperThread = useMemo<AgentThread>(
@@ -1791,8 +1819,10 @@ export function ExamRoom({
       else if (r.bottom > bottom) stage.scrollBy({ top: Math.min(r.bottom - bottom, r.top - top), behavior: "smooth" });
       return;
     }
-    const r = hit?.page && hit.index != null && pages ? wordRect(hit.page, pages[hit.page - 1], hit.index, pageScale(hit.page)) : undefined;
-    if (!r) return;
+    if (!hit?.page || hit.index == null || !pages || !document.getElementById(`pdf-page-${hit.page}`)) return;
+    const r = wordRect(hit.page, pages[hit.page - 1], hit.index, pageScale(hit.page));
+    // 用户刚点中的词本来就在屏幕上，不因查词主动滚动；只在词完全滚出画布（如底部抽屉展开盖住它）时才微调
+    if (r.top >= s.top && r.bottom <= s.bottom) return;
     if (r.bottom < top || r.top > bottom) stage.scrollBy({ top: r.top - (top + (bottom - top) * 0.3), behavior: "smooth" });
     else if (r.bottom > bottom) stage.scrollBy({ top: Math.min(r.bottom - bottom, r.top - top), behavior: "smooth" });
     else if (r.top < top) stage.scrollBy({ top: r.top - top - 24, behavior: "smooth" });
@@ -1949,7 +1979,7 @@ export function ExamRoom({
 
   // 底部条：卷面那一栏下面一条；竖屏底部抽屉开着时放进抽屉，当一个临时标签
   const sentKey = sent ? sentenceKey(sent.sentence) : null;
-  const synReady = syntaxFile && !(scope && scope.section.kind !== "reading") ? Object.keys(syntaxFile.sentences).length : 0;
+  const synReady = syntaxFile && !(scope && scope.section.kind !== "reading" && !(paper.exam.startsWith("kaoyan") && scope.section.kind === "translation")) ? Object.keys(syntaxFile.sentences).length : 0;
   const dockSyntax = useMemo<DockSyntax | null>(() => {
     if (!synReady && !syntaxAt.at.size) return null;
     const titles: Record<string, string> = { ai: "AI 标的长难句" };
@@ -1972,19 +2002,28 @@ export function ExamRoom({
       />
     );
   const paperLink: PaperLink = {
-    locate: (text) => {
+    locate: (text, anchor) => {
+      const curPage = scrollStore.get().page;
+      const effectiveAnchor = anchor || agentThread?.ctx.sentence || undefined;
       const h = pages
-        ? findText(pages, text, undefined, (n, y) => {
-            if (n < firstPage || n > lastPage) return false;
-            const c = range ? clips.get(n) : undefined;
-            return !c || (y >= c.top && y <= (c.bottom ?? Infinity));
-          })
+        ? findText(
+            pages,
+            text,
+            curPage,
+            (n, y) => {
+              if (n < firstPage || n > lastPage) return false;
+              const c = range ? clips.get(n) : undefined;
+              return !c || (y >= c.top && y <= (c.bottom ?? Infinity));
+            },
+            effectiveAnchor,
+          )
         : null;
       if (!h || !pages) return false;
+      lowerDrawer();
       scrollToY(topOf(h.page, pages[h.page - 1].w[h.a][2]) - 160);
       setAgentFlash({ page: h.page, range: [h.a, h.b] });
       clearTimeout(agentFlashT.current);
-      agentFlashT.current = window.setTimeout(() => setAgentFlash(null), 2600);
+      agentFlashT.current = window.setTimeout(() => setAgentFlash(null), 2800);
       return true;
     },
     question: (n) => {
@@ -2050,6 +2089,7 @@ export function ExamRoom({
     </PaperLinkCtx.Provider>
   );
   const dockEl = panel && dockView && (
+    <PaperLinkCtx.Provider value={paperLink}>
     <Dock
       layout={sideDock ? "side" : "drawer"}
       view={dockView}
@@ -2070,6 +2110,7 @@ export function ExamRoom({
       onReport={() => setReport((r) => ({ ...r, open: true }))}
       onExplain={explainFirst}
       onWriteFocus={(q) => timeStart(q.id)}
+      onGradeWrite={aiOn && !(mode === "exam" && !submitted) ? gradeWrite : undefined}
       attempt={attempt}
       answers={answers}
       texts={texts}
@@ -2095,6 +2136,7 @@ export function ExamRoom({
       onSubmit={() => setConfirm("submit")}
       onRedo={() => setConfirm("redo")}
     />
+    </PaperLinkCtx.Provider>
   );
 
   // 工具栏这一行。矮屏横屏时浮在卷面和侧栏上面（横跨整个宽度：开着侧栏卷面那一栏太窄，放不下一整行工具），往下滚时收起

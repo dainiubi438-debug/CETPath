@@ -1,13 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import {
+  ArrowCounterClockwise,
   ArrowUp,
   CaretDown,
+  Check,
+  Copy,
+  MagnifyingGlass,
   Sparkle,
+  SpeakerHigh,
   Stop,
-  Wrench,
 } from "@phosphor-icons/react";
-import { quizOf, runTool, type ToolEnv } from "@/lib/agentTools";
+import {
+  DISPLAY_ONLY_TOOLS,
+  QUERY_TOOLS,
+  quizOf,
+  runTool,
+  type ToolEnv,
+} from "@/lib/agentTools";
 import { AgentQuiz } from "./AgentQuiz";
 import { AnswerPick, SaveAnswer } from "./AnswerPick";
 import { AgentVisual, VISUAL_TOOLS } from "./AgentVisuals";
@@ -23,11 +33,12 @@ import {
   type AgentContext,
   type ChatMsg,
 } from "@/lib/agent";
+import { speak } from "@/lib/speech";
 import { cn } from "@/lib/utils";
 import { EmptyState, Spinner } from "@/components/ui";
 import { Markdown } from "@/components/Markdown";
 
-/** 一次提问的对象：卷面上的一句（可带点的那个词） */
+/** 一次提问的对象：卷面上的一句（可带点的那个词），或一个具体英语学习场景 */
 export type AgentThread = { id: string; ctx: AgentContext };
 
 // 换标签、收起面板再打开，同一句的对话还在
@@ -35,42 +46,161 @@ const threads = new Map<string, ChatMsg[]>();
 /** 删掉一段对话时连内存里的缓存一起清掉，不然同一句再问会把删掉的内容带回来 */
 export const forgetThread = (id: string) => void threads.delete(id);
 
-const QUICK = [
-  "再讲简单点",
-  "主干是哪几个词？",
-  "这里为什么这样用？",
-  "出一句类似的考考我",
-];
-// 一般备考问题（不针对某一句）的快捷追问
-const QUICK_Q = ["再讲简单点", "举个真题里的例子", "给我出一道练习"];
-// 复盘一套卷子的快捷追问
-const QUICK_R = [
-  "帮我复盘这套卷",
-  "逐题讲讲我的错题",
-  "哪类题最拖时间？",
-  "给我一周的练习计划",
-];
-// 外刊阅读
-const QUICK_A = ["用三句话总结这篇", "挑两个长难句讲讲", "按四六级阅读给我出 5 道题", "这篇值得记的词和短语"];
-// 还没交卷时
-const QUICK_P = [
-  "我现在做得怎么样？",
-  "这部分时间怎么分配？",
-  "这类题有什么技巧？",
-];
+const firstAsk = (ctx: AgentContext) => {
+  if (ctx.review)
+    return "帮我复盘这套卷子：错在哪、为什么错、哪类题花的时间多，优先点出最值得深挖的错题。";
+  if (ctx.question) return ctx.question;
+  if (ctx.scenario === "writing" && ctx.writingDraft)
+    return "请按真题评分标准红笔批改我的这篇作答，标出逐句修改原因并给出升格示范。";
+  if (ctx.scenario === "listening" && ctx.sentence)
+    return "这句听力原文为什么容易听漏？帮我点出连读弱读、信号词和句子骨架。";
+  if (ctx.word)
+    return `「${ctx.word}」在这句真题语境里是什么意思、常考熟词僻义和同义替换是什么？`;
+  return "这句我没看懂，请用可视化语法树抽出主干脊柱并展开各级从句修饰。";
+};
 
-const firstAsk = (ctx: AgentContext) =>
-  (ctx.review &&
-    "帮我复盘这套卷子：错在哪、为什么错、哪类题花的时间多，接下来怎么练。") ||
-  ctx.question ||
-  (ctx.word
-    ? `「${ctx.word}」在这句里是什么意思、起什么作用？顺便帮我理一下这句的结构。`
-    : "这句我没看懂，帮我解析一下。");
+/** 紧贴真题卷面与刚才生成的图解，给出下一步深挖卷面的追问（不做无意义的测试出题） */
+function followUpChips(
+  ctx: AgentContext,
+  msgs: ChatMsg[],
+  hasPaperPages: boolean,
+): string[] {
+  if (msgs.length === 0) {
+    if (ctx.scenario === "writing")
+      return [
+        "按真题评分标准红笔批改",
+        "只抓语法硬伤和中式表达",
+        "给一版高分升格范文",
+      ];
+    if (ctx.scenario === "listening")
+      return [
+        "哪里有连读弱读容易听漏？",
+        "把这句拆成语法树",
+        "这句藏了什么听力设题信号？",
+      ];
+    if (ctx.scenario === "vocab")
+      return [
+        "拆清熟词僻义与真题搭配",
+        "它在阅读里常怎么同义改写？",
+      ];
+    if (ctx.article)
+      return [
+        "画出这篇的行文逻辑脉络图",
+        "挑两句最难的长句拆语法树",
+        "整理这篇的高频同义替换词伙",
+      ];
+    if (ctx.review)
+      return ctx.reviewReady === false
+        ? [
+            "画出当前这篇的行文逻辑脉络图",
+            "这类题怎么抓题眼回文定位？",
+            "挑出当前页最难的一句拆语法树",
+          ]
+        : [
+            "帮我诊断整卷失分重灾区",
+            "逐道画出我错题的破题推导链",
+            "画出错题最多那篇的行文逻辑脉络图",
+            "挑出本卷最难的长句拆语法树",
+          ];
+    if (ctx.sentence)
+      return [
+        "拆成可视化语法树",
+        "挑出句中熟词僻义与搭配",
+        "讲讲这句翻译成中文怎么顺语序",
+      ];
+    return [
+      "画出文章的行文逻辑脉络图",
+      "某道难题为什么选这个？画破题推导链",
+      "粘贴长难句拆可视化语法树",
+    ];
+  }
 
-/** 对话标题：卷面上问的那句，否则第一句提问 */
+  const lastAssistant = [...msgs].reverse().find((m) => m.role === "assistant");
+  const names = new Set((lastAssistant?.calls ?? []).map((c) => c.name));
+
+  if (names.has("show_sentence_map")) {
+    return [
+      ...(ctx.word ? [`把「${ctx.word}」加入生词本`] : []),
+      "这句如果在阅读出题会怎么同义改写？",
+      "挑出句中熟词僻义与高频词伙",
+      "按英译汉采分点讲讲中文语序怎么调",
+      ...(hasPaperPages && !ctx.word ? ["把这句结构标到卷面上"] : []),
+    ].slice(0, 4);
+  }
+  if (names.has("show_answer_map") || names.has("show_steps")) {
+    return [
+      "把定位句拆成可视化语法树",
+      "画出这一篇的行文逻辑脉络图",
+      "深挖错项是怎么用原词拼接设陷阱的？",
+      "把这题的同义替换词组做成词卡",
+    ];
+  }
+  if (names.has("show_logic_map")) {
+    return [
+      "把核心主旨段的长难句拆成语法树",
+      "结合这套行文脉络讲讲主旨题怎么选",
+      "文中例证段是怎么服务于前文论点的？",
+    ];
+  }
+  if (names.has("show_cards")) {
+    return [
+      ...(ctx.sentence ? ["把原句拆成可视化语法树"] : []),
+      "把这些词全部加进生词本",
+      "在阅读选项里它常被替换成哪些词？",
+    ].slice(0, 3);
+  }
+  if (names.has("show_writing_review")) {
+    return [
+      "再给一版更精炼好背的考场范文",
+      "指出我最影响档次的 2 个扣分硬伤",
+      "把亮点词伙做成词卡",
+    ];
+  }
+  if (ctx.scenario === "listening") {
+    return [
+      "哪里有连读、弱读或失爆？",
+      "把这句拆成可视化语法树",
+      "提取这句值得记的口语信号词",
+    ];
+  }
+  if (ctx.review) {
+    return [
+      "逐题画出我做错那几道的破题推导链",
+      "画出错题最多那篇的行文逻辑图",
+      "把错题涉及的同义替换做成词卡",
+    ];
+  }
+  if (ctx.word && ctx.sentence) {
+    return [
+      "把这句拆成可视化语法树",
+      `把「${ctx.word}」加入生词本`,
+      "讲讲它在选项里常见的同义改写",
+    ];
+  }
+  if (ctx.sentence) {
+    return [
+      "拆成可视化语法树",
+      "整理这句的熟词僻义词卡",
+      "按翻译采分点顺一下中文语序",
+    ];
+  }
+  return [
+    "画出段落行文逻辑图",
+    "用破题推导链拆解这道题",
+    "把关键长句拆成语法树",
+  ];
+}
+
+/** 对话标题：卷面上问的那句、批改草稿，否则第一句提问 */
 export const chatTitle = (c: Pick<ChatRow, "ctx" | "messages">) => {
   const first = c.messages.find((m) => m.role === "user")?.content ?? "";
-  return (c.ctx.sentence ? `“${c.ctx.sentence}”` : first || c.ctx.question || "新对话").replace(/\s+/g, " ").slice(0, 40);
+  const raw =
+    c.ctx.scenario === "writing" && c.ctx.writingDraft
+      ? `批改：${c.ctx.writingDraft.slice(0, 36)}`
+      : c.ctx.sentence
+        ? `“${c.ctx.sentence}”`
+        : first || c.ctx.question || "新对话";
+  return raw.replace(/\s+/g, " ").slice(0, 40);
 };
 
 const when = (t: number) => {
@@ -107,19 +237,30 @@ export function AgentPanel({
   const [think, setThink] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [noted, setNoted] = useState<string[]>([]);
-  // 回答折叠：较早的长回答默认收起，点了展开；这里记手动切换过的
-  const [fold, setFold] = useState<Record<number, boolean>>({});
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const [draftExpanded, setDraftExpanded] = useState(false);
+
   const lastAnswer = msgs.map((m) => m.role).lastIndexOf("assistant");
+  const lastUserIdx = msgs.map((m) => m.role).lastIndexOf("user");
   const abort = useRef<AbortController | null>(null);
-  const end = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const stickToBottom = useRef(true);
   const asked = useRef<string | null>(null);
+
+  const scrollToBottom = (force = false) => {
+    const el = list.current;
+    if (!el) return;
+    if (force) stickToBottom.current = true;
+    if (stickToBottom.current) el.scrollTop = el.scrollHeight;
+  };
 
   useEffect(() => {
     let live = true;
+    stickToBottom.current = true;
     setMsgs(thread ? (threads.get(thread.id) ?? []) : []);
     setError(null);
     setNoted([]);
+    setDraftExpanded(false);
     // 历史对话（AI 助教页、上次打开）从本机库里取
     if (thread && !threads.has(thread.id))
       void db.chats.get(thread.id).then((row) => {
@@ -131,29 +272,33 @@ export function AgentPanel({
       live = false;
     };
   }, [thread]);
+
   useEffect(() => () => abort.current?.abort(), []);
+
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
+    scrollToBottom();
   }, [msgs, busy]);
 
-  const send = async (text: string) => {
+  const send = async (text: string, fromHistory?: ChatMsg[]) => {
     if (!thread || busyId !== null || !text.trim()) return;
     const id = thread.id;
-    const base = [
-      ...(threads.get(id) ?? []),
+    const prior = fromHistory ?? threads.get(id) ?? [];
+    const base: ChatMsg[] = [
+      ...prior,
       { role: "user" as const, content: text.trim(), at: Date.now() },
     ];
     let ctx = thread.ctx; // 存进本机的上下文（识别出手写笔记后换成带笔记的）
-    const put = (list: ChatMsg[], persist = false) => {
-      threads.set(id, list);
-      if (viewing.current === id) setMsgs(list);
+    const put = (next: ChatMsg[], persist = false) => {
+      threads.set(id, next);
+      if (viewing.current === id) setMsgs(next);
       if (persist)
-        void (list.length
-          ? db.chats.put({ id, ctx, messages: list, updatedAt: Date.now() })
+        void (next.length
+          ? db.chats.put({ id, ctx, messages: next, updatedAt: Date.now() })
           : db.chats.delete(id));
     };
+    stickToBottom.current = true;
     put([...base, { role: "assistant", content: "" }]);
-    setDraft("");
+    if (!fromHistory) setDraft("");
     setError(null);
     setBusyId(id);
     const ctl = new AbortController();
@@ -169,11 +314,12 @@ export function AgentPanel({
         ...(view ? { view } : {}),
       };
       ctx = live;
-      let list: ChatMsg[] = base;
+      let curList: ChatMsg[] = base;
       let answer = "";
-      // 模型要用工具：在本机执行，把结果接回去再问，最多 4 轮
+      // 只有真正查询本机数据的工具（查词、读生词本、读薄弱点）才需要继续下一轮请求；
+      // 展示类卡片（结构图、答案图、词汇卡、批改卡、题卡）本轮已渲染完毕，直接结束，避免二次复读刷屏
       for (let step = 0; step < 4; step++) {
-        const cur = list;
+        const cur = curList;
         setThink("");
         const r = await streamChat(
           cur,
@@ -184,7 +330,7 @@ export function AgentPanel({
           setThink,
         );
         if (r.text) answer = r.text;
-        list = [
+        curList = [
           ...cur,
           {
             role: "assistant",
@@ -194,10 +340,12 @@ export function AgentPanel({
           },
         ];
         if (!r.calls.length) break;
+        let badQuiz = false;
         for (const c of r.calls) {
           const res = await runTool(c.name, c.args, env ?? {});
-          list = [
-            ...list,
+          if (c.name === "show_quiz" && !quizOf(c)) badQuiz = true;
+          curList = [
+            ...curList,
             {
               role: "tool",
               callId: c.id,
@@ -206,20 +354,31 @@ export function AgentPanel({
             },
           ];
         }
-        put([...list, { role: "assistant", content: "" }]);
+        const needsQuery = r.calls.some((c) => QUERY_TOOLS.has(c.name));
+        const hasDeliverable =
+          Boolean(r.text.trim()) ||
+          r.calls.some(
+            (c) =>
+              DISPLAY_ONLY_TOOLS.has(c.name) &&
+              !(c.name === "show_quiz" && badQuiz),
+          );
+        if (!needsQuery && hasDeliverable) break;
+        put([...curList, { role: "assistant", content: "" }]);
       }
-      put(list, true);
-      // 后台整理长期记忆：只看这一问一答，不拖慢下一次提问
-      void remember(
-        base.slice(-1).concat({ role: "assistant", content: answer }),
-      ).then(
-        (changed) => changed && setNoted(["已更新学习者档案"]),
-        () => {},
-      );
+      put(curList, true);
+      if (answer.trim()) {
+        // 后台整理长期记忆：只看这一问一答，不拖慢下一次提问
+        void remember(
+          base.slice(-1).concat({ role: "assistant", content: answer }),
+        ).then(
+          (changed) => changed && setNoted(["已更新学习者档案"]),
+          () => {},
+        );
+      }
     } catch (e) {
       put(base.slice(0, -1));
       if (viewing.current === id) {
-        setDraft(text);
+        if (!fromHistory) setDraft(text);
         if ((e as Error).name !== "AbortError")
           setError((e as Error).message || "出错了");
       }
@@ -272,12 +431,12 @@ export function AgentPanel({
         <EmptyState
           icon={<Sparkle className="size-6" />}
           title={
-            inDock ? "点卷面上的词，再点“问 AI”" : "粘贴一句英文，或直接提问"
+            inDock ? "点卷面上的词，再点“问 AI”" : "选择一个英语场景，或直接提问"
           }
           desc={
             inDock
-              ? "也可以长按一句，在底部条上点“问 AI”。"
-              : "比如粘贴阅读里看不懂的句子，或者问“六级翻译怎么拆长句”。"
+              ? "也可以长按卷面句子，在底部浮条上点“问 AI”。"
+              : "支持拆长难句、红笔改作文译文、词汇辨析与薄弱项靶向刷题。"
           }
         />
       </div>
@@ -296,7 +455,7 @@ export function AgentPanel({
           i % 2 ? (
             <mark
               key={i}
-              className="rounded-[3px] bg-[var(--blue-tint)] px-0.5 text-[var(--blue)]"
+              className="rounded-[4px] bg-[var(--mark-tint)] px-1 font-medium text-[var(--ink)]"
             >
               {p}
             </mark>
@@ -306,31 +465,53 @@ export function AgentPanel({
         )
     : thread.ctx.sentence;
 
+  const writingDraft = thread.ctx.writingDraft?.trim() ?? "";
+  const draftWords = writingDraft
+    ? writingDraft.split(/\s+/).filter(Boolean).length
+    : 0;
+
+  // 建立 callId -> 工具名 映射，区分卡片工具、查询工具与写入动作回执
+  const callNames = new Map<string, string>();
+  for (const m of msgs) {
+    for (const c of m.calls ?? []) callNames.set(c.id, c.name);
+  }
+
+  const chips = followUpChips(thread.ctx, msgs, Boolean(env?.pages));
+
+  const copyText = async (text: string, idx: number) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedIdx(idx);
+      setTimeout(() => setCopiedIdx((cur) => (cur === idx ? null : cur)), 1600);
+    } catch {
+      // ignore clipboard denial
+    }
+  };
+
   return (
-    <div ref={list} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+    <div
+      ref={list}
+      onScroll={() => {
+        const el = list.current;
+        if (el)
+          stickToBottom.current =
+            el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+      }}
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+    >
       <AnswerPick root={list} paper={env?.paper} />
-      <div className="px-4 pt-3">
-        <div
-          className={cn(
-            "flex items-center gap-2 text-[13px] text-[var(--ink-500)]",
-            inDock && "hidden",
-          )}
-        >
-          {!inDock && (
-            <Sparkle className="size-4 text-[var(--blue)]" weight="fill" />
-          )}
-          <span className="flex-1">
-            {inDock ? "" : "AI 助教 · "}结合你的长期记忆讲解
-          </span>
-          {inDock && (
-            <Link to="/ask" className="hover:text-[var(--ink)]">
-              全部对话
+
+      {/* 顶部语境锚点区 */}
+      <div className="space-y-2 px-4 pt-3">
+        {!inDock && (
+          <div className="flex items-center gap-2 text-[12.5px] text-[var(--ink-500)]">
+            <Sparkle className="size-3.5 text-[var(--blue)]" weight="fill" />
+            <span className="flex-1">AI 助教 · 结合你的长期记忆与薄弱点讲解</span>
+            <Link to="/settings#memory" className="hover:text-[var(--ink)]">
+              学习者档案
             </Link>
-          )}
-          <Link to="/settings#memory" className="hover:text-[var(--ink)]">
-            学习者档案
-          </Link>
-        </div>
+          </div>
+        )}
         {thread.ctx.review && (
           <p className="flex items-center gap-1.5 text-[12px] text-[var(--ink-500)]">
             <span
@@ -342,119 +523,208 @@ export function AgentPanel({
               )}
             />
             {thread.ctx.reviewReady === false
-              ? "看得到整套卷和你的作答进度；交卷后还能看到对错和用时"
-              : "看得到整套卷、你每题选了什么、对错和用时"}
+              ? "已同步整套卷面与作答进度；交卷后自动读取对错和用时"
+              : "已同步整套卷面、每题选项、对错与用时"}
           </p>
         )}
         {quote && (
-          <blockquote className="mt-1 border-l-[3px] border-[var(--blue-line,#bcd3f5)] py-0.5 pl-3 font-serif text-[15px] leading-[1.6] text-[var(--ink-700)]">
-            {quote}
-          </blockquote>
+          <div className="flex items-start justify-between gap-2 rounded-[12px] bg-[var(--paper-50)] px-3.5 py-2.5 ring-1 ring-[var(--line-soft)]">
+            <p className="min-w-0 flex-1 font-serif text-[14.5px] leading-[1.65] text-[var(--ink)]">
+              {quote}
+            </p>
+            {/[A-Za-z]/.test(thread.ctx.sentence) && (
+              <button
+                type="button"
+                onClick={() => speak(thread.ctx.sentence)}
+                aria-label="朗读原句"
+                title="朗读原句"
+                className="grid size-7 flex-none place-items-center rounded-full text-[var(--ink-500)] hover:bg-[var(--paper-200)]/60 hover:text-[var(--ink)]"
+              >
+                <SpeakerHigh className="size-4" />
+              </button>
+            )}
+          </div>
         )}
-      </div>
-
-      <div
-        className={cn(
-          "flex-1 space-y-3 py-3 pr-4",
-          msgs.some((m) => m.role === "user")
-            ? "relative ml-4 border-l border-[var(--line-soft)] pl-4"
-            : "px-4",
-        )}
-        aria-live="polite"
-      >
-        {inDock && msgs.length === 0 && !busy && (
-          <div className="flex flex-col items-center gap-2 px-6 pt-16 text-center">
-            <Sparkle className="size-7 text-[var(--blue)]" weight="duotone" />
-            <p className="text-[15px] font-semibold">问这套卷的任何问题</p>
-            <p className="text-[13px] leading-[20px] text-[var(--ink-500)]">
-              哪题怎么做、哪句看不懂、怎么分配时间都行；也能让它把词加进生词本、出几道同类题。
+        {!quote && writingDraft && (
+          <div className="rounded-[12px] bg-[var(--paper-50)] px-3.5 py-2.5 ring-1 ring-[var(--line-soft)]">
+            <button
+              type="button"
+              onClick={() => setDraftExpanded((v) => !v)}
+              className="flex w-full items-center justify-between gap-2 text-left text-[12px] font-medium text-[var(--ink-500)]"
+            >
+              <span>待批改草稿 · {draftWords} 词</span>
+              <CaretDown
+                className={cn(
+                  "size-3.5 transition-transform",
+                  draftExpanded && "rotate-180",
+                )}
+              />
+            </button>
+            <p
+              className={cn(
+                "mt-1 font-serif text-[13.5px] leading-[1.65] whitespace-pre-wrap text-[var(--ink-700)]",
+                !draftExpanded && "line-clamp-2",
+              )}
+            >
+              {writingDraft}
             </p>
           </div>
         )}
+      </div>
+
+      {/* 对话流主体 */}
+      <div className="flex-1 space-y-4 px-4 py-3" aria-live="polite">
+        {inDock && msgs.length === 0 && !busy && (
+          <div className="flex flex-col items-center gap-2 px-5 pt-14 text-center">
+            <Sparkle className="size-6 text-[var(--blue)]" weight="duotone" />
+            <p className="text-[15px] font-semibold text-[var(--ink)]">
+              问这套卷的任何问题
+            </p>
+            <p className="text-[13px] leading-[1.6] text-[var(--ink-500)]">
+              点题号拆答案、点长句画主干、点生词记搭配，或交卷后复盘整卷错因。
+            </p>
+          </div>
+        )}
+
         {msgs.map((m, i) => {
-          if (m.role === "user")
+          if (m.role === "user") {
             return (
-              <div key={i} className="relative pt-1">
-                {/* 时间轴：每次提问一个点和时间 */}
-                <span className="absolute top-[14px] -left-[15px] size-[9px] rounded-full border-2 border-white bg-[var(--blue)] shadow-[0_0_0_1px_var(--blue-line,#bcd3f5)]" />
+              <div key={i} className="flex flex-col items-end gap-1 pt-1">
                 {m.at && (
-                  <p className="mb-1 text-[11px] text-[var(--ink-500)] num">
+                  <span className="text-[11px] text-[var(--ink-500)] num">
                     {when(m.at)}
-                  </p>
+                  </span>
                 )}
-                <div className="ml-auto w-fit max-w-[85%] rounded-[14px] rounded-br-[4px] bg-[var(--blue-tint)] px-3 py-2 text-[14px] leading-[1.6] whitespace-pre-wrap text-[var(--ink)]">
+                <div className="max-w-[88%] rounded-[14px] rounded-br-[4px] bg-[var(--blue-tint)] px-3.5 py-2 text-[14px] leading-[1.6] whitespace-pre-wrap text-[var(--ink)]">
                   {m.content}
                 </div>
               </div>
             );
-          if (m.role === "tool")
-            return (
-              <div
-                key={i}
-                className="flex items-center gap-1.5 text-[12px] text-[var(--ink-500)]"
-              >
-                <Wrench className="size-3.5" /> {m.label ?? "用了一个工具"}
-              </div>
-            );
-          const long = m.content.length > 360;
-          const streaming = busy && i === msgs.length - 1;
-          const folded = long && !streaming && (fold[i] ?? i < lastAnswer);
-          return (
-            <div key={i}>
-              {m.content ? (
+          }
+
+          if (m.role === "tool") {
+            const toolName = m.callId ? callNames.get(m.callId) : undefined;
+            if (toolName && DISPLAY_ONLY_TOOLS.has(toolName)) return null;
+            if (toolName && QUERY_TOOLS.has(toolName)) {
+              return (
                 <div
-                  data-answer
+                  key={i}
+                  className="flex items-center gap-1.5 text-[12px] text-[var(--ink-500)]"
+                >
+                  <MagnifyingGlass className="size-3.5 flex-none" />
+                  <span>{m.label ?? "查阅了本机学习记录"}</span>
+                </div>
+              );
+            }
+            const failed = /没有|没找到|缺|出错|不对/.test(m.label ?? "");
+            return (
+              <div key={i}>
+                <span
                   className={cn(
-                    "relative",
-                    folded && "max-h-[6.5rem] overflow-hidden",
+                    "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] ring-1",
+                    failed
+                      ? "bg-[var(--paper-50)] text-[var(--ink-500)] ring-[var(--line-soft)]"
+                      : "bg-[var(--paper-100)] text-[var(--ink-700)] ring-[var(--line-soft)]",
                   )}
                 >
-                  <Markdown text={m.content} />
-                  {folded && (
-                    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[var(--surface,white)] to-transparent" />
+                  {!failed && (
+                    <Check
+                      className="size-3 flex-none text-[var(--blue)]"
+                      weight="bold"
+                    />
                   )}
+                  <span>{m.label ?? "已执行操作"}</span>
+                </span>
+              </div>
+            );
+          }
+
+          const streaming = busy && i === msgs.length - 1;
+          const hasVisuals = Boolean(
+            m.calls?.some(
+              (c) => VISUAL_TOOLS.has(c.name) || c.name === "show_quiz",
+            ),
+          );
+
+          return (
+            <div key={i} className="space-y-2">
+              {m.content ? (
+                <div data-answer>
+                  <Markdown text={m.content} />
                 </div>
               ) : (
-                !m.calls?.length && (
-                  <span className="flex min-w-0 items-center gap-2 text-[var(--ink-500)]">
+                !hasVisuals &&
+                streaming && (
+                  <span className="flex min-w-0 items-center gap-2 py-1 text-[13.5px] text-[var(--ink-500)]">
                     <Spinner />
-                    <span className="shrink-0">在想…</span>
-                    {streaming && think && (
-                      <span className="truncate text-[12px] text-[var(--ink-400)]">
+                    <span className="shrink-0">正在分析…</span>
+                    {think && (
+                      <span className="truncate text-[12px] text-[var(--ink-500)]">
                         {think.slice(-60).replace(/\s+/g, " ")}
                       </span>
                     )}
                   </span>
                 )
               )}
-              {long && !streaming && (
-                <button
-                  type="button"
-                  onClick={() => setFold({ ...fold, [i]: !folded })}
-                  className="mt-1 inline-flex items-center gap-1 text-[12px] text-[var(--blue)] hover:underline"
-                >
-                  <CaretDown
-                    className={cn("size-3", !folded && "rotate-180")}
-                    weight="bold"
-                  />
-                  {folded ? "展开回答" : "收起回答"}
-                </button>
-              )}
-              {m.content && !streaming && !folded && (
-                <SaveAnswer text={m.content} paper={env?.paper} />
-              )}
+
               {m.calls?.map((c) => {
                 const quiz = c.name === "show_quiz" ? quizOf(c) : null;
                 if (quiz) return <AgentQuiz key={c.id} quiz={quiz} />;
                 return VISUAL_TOOLS.has(c.name) ? (
-                  <AgentVisual key={c.id} call={c} paper={env?.paper} />
+                  <AgentVisual
+                    key={c.id}
+                    call={c}
+                    paper={env?.paper}
+                    env={env}
+                  />
                 ) : null;
               })}
+
+              {!streaming && (m.content || hasVisuals) && (
+                <div className="flex flex-wrap items-center gap-3 pt-0.5 text-[12px] text-[var(--ink-500)]">
+                  {m.content && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void copyText(m.content, i)}
+                        className="inline-flex items-center gap-1 hover:text-[var(--ink)]"
+                      >
+                        {copiedIdx === i ? (
+                          <Check
+                            className="size-3 text-[var(--blue)]"
+                            weight="bold"
+                          />
+                        ) : (
+                          <Copy className="size-3" />
+                        )}
+                        {copiedIdx === i ? "已复制" : "复制"}
+                      </button>
+                      <SaveAnswer text={m.content} paper={env?.paper} />
+                    </>
+                  )}
+                  {i === lastAnswer && lastUserIdx >= 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void send(
+                          msgs[lastUserIdx].content,
+                          msgs.slice(0, lastUserIdx),
+                        )
+                      }
+                      className="inline-flex items-center gap-1 hover:text-[var(--ink)]"
+                    >
+                      <ArrowCounterClockwise className="size-3" />
+                      重新生成
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           );
         })}
+
         {error && (
-          <p className="rounded-[10px] bg-[var(--red-tint,#fdecec)] px-3 py-2 text-[14px] text-[var(--red)]">
+          <p className="rounded-[10px] bg-[var(--red-tint,#fdecec)] px-3 py-2 text-[13.5px] text-[var(--red)]">
             {error}
           </p>
         )}
@@ -463,38 +733,25 @@ export function AgentPanel({
             {noted.join("；")}
           </p>
         )}
-        <div ref={end} />
       </div>
 
-      <div className="sticky bottom-0 bg-[var(--surface,white)] px-3 pt-2 pb-3">
-        {/* 快捷问题只在还没聊的时候出现，聊起来就让位给对话 */}
-        <div
-          className={cn(
-            "mb-2 flex flex-wrap gap-1.5",
-            msgs.length > 0 && "hidden",
-          )}
-        >
-          {(thread.ctx.article
-            ? QUICK_A
-            : thread.ctx.review
-            ? thread.ctx.reviewReady === false
-              ? QUICK_P
-              : QUICK_R
-            : thread.ctx.sentence
-              ? QUICK
-              : QUICK_Q
-          ).map((q) => (
-            <button
-              key={q}
-              type="button"
-              disabled={busyId !== null}
-              onClick={() => void send(q)}
-              className="pill disabled:opacity-40"
-            >
-              {q}
-            </button>
-          ))}
-        </div>
+      {/* 底部常驻场景追问条 + 输入框 */}
+      <div className="sticky bottom-0 border-t border-[var(--line-soft)] bg-[var(--surface,white)]/95 px-3 pt-2 pb-3 backdrop-blur-sm">
+        {!busy && chips.length > 0 && (
+          <div className="mb-2 flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {chips.map((q) => (
+              <button
+                key={q}
+                type="button"
+                disabled={busyId !== null}
+                onClick={() => void send(q)}
+                className="flex-none rounded-full bg-[var(--paper-50)] px-2.5 py-1 text-[12px] text-[var(--ink-700)] ring-1 ring-[var(--line)] transition-colors hover:bg-[var(--blue-tint)] hover:text-[var(--blue)] hover:ring-[var(--blue)]/30 disabled:opacity-40"
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+        )}
         <form
           className="rounded-[12px] border border-[var(--line)] bg-white px-2.5 pt-2 pb-1.5 transition-colors focus-within:border-[color-mix(in_oklab,var(--blue)_55%,transparent)]"
           onSubmit={(e) => {
@@ -516,7 +773,7 @@ export function AgentPanel({
               }
             }}
             rows={1}
-            placeholder="问点什么，Enter 发送"
+            placeholder="追问这道题的推导细节、定位句语法树或段落脉络…（Enter 发送）"
             className="block max-h-32 min-h-6 w-full resize-none bg-transparent px-0.5 text-[14px] leading-6 outline-none focus-visible:outline-none"
             style={{ outline: "none" }}
             aria-label="追问"

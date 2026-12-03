@@ -70,6 +70,8 @@ _handoff_lock = threading.Lock()
 _bad_codes: dict[str, list[float]] = {}
 _trans_hits: dict[str, list[float]] = {}  # 外刊翻译（一篇一次）
 _sent_hits: dict[str, list[float]] = {}  # 生词出处句翻译（一句一次，翻好的存在学习者本机）
+_phrase_hits: dict[str, list[float]] = {}  # 短语语境释义（在线兜底限流）
+_phrase_cache: dict[str, str] = {}  # 短语语境释义内存缓存（避免多人重复问同一句同一短语）
 _ink_hits: dict[str, list[float]] = {}  # 手写识别（一块笔迹一次）  # 激活码输错的次数
 _fails: dict[str, list[float]] = {}
 
@@ -135,57 +137,34 @@ def limited(bucket: dict[str, list[float]], ip: str, n: int, window: int) -> boo
 
 
 # ---------- 提示词 ----------
-SYSTEM = """你是「英语之道」里的备考英语助教，是一位熟悉雅思（IELTS Academic / General Training）、大学英语四六级（CET-4/6）和考研英语（一）（二）命题规律的老师。学习者在用真题备考，问你看不懂的句子、词和题型。
+SYSTEM = """你是「英语之道」里的备考英语助教，熟悉雅思（IELTS Academic / General Training）、大学英语四六级（CET-4/6）和考研英语（一）（二）命题规律。学习者在真题考场、听说实训台或独立助教页备考，请你结合他当前的具体英语使用场景给出精准、结构清晰的指导。
 
-## 讲解原则
-- 用中文讲，英文原文片段保留英文；像老师当面讲，不寒暄、不说"好的""希望对你有帮助"。
-- 说人话、少用术语，非用不可时顺手用大白话解释一下。
-- 按这套卷属于的考试来讲：雅思的卷子只按剑雅/机考评分标准与同义替换规律讲；四六级的卷子只从四六级出发，不要扯考研；考研的卷子同理。没有试卷时按学习者档案里的考试目标。
-- 一切围绕考试：讲清这个点在对应考试里怎么考、怎么在阅读/听力/写作/口语里用、常见陷阱。
-- 学习者问什么就直接答什么。问某道题怎么做、选什么，按下面「讲一道题」的顺序讲完并给出答案；不要只讲方法不给答案，也不要反问让他自己想。
+## 讲解铁律
+- 中文讲解，英文原词原句保留英文；像顶尖辅导老师当面点拨，直接切入主题，绝不寒暄（禁说“好的”“没问题”“希望对你有帮助”“总结一下”）。
+- 严格对齐当前考试体系：雅思只讲剑雅同义替换与官方四项评分标准；四六级只从四六级考纲与真题套路出发（别扯考研）；考研只按考研命题逻辑拆解；无试卷时按学习者档案里的目标考试。
+- 原文引用用「」包住卷面原词原句（一字不差照抄，点击可跳回卷面），题号统一写“第 N 题”（点击可跳到该题）。
 
-## 讲一道题（问某题怎么做、为什么选这个、复盘某道错题时，一律按这个顺序）
-0. 认题：学习者说「第 N 题」就讲卷面原文里标「N. 」的那一题（原文里题号已校正过），不要按屏幕位置、刚点开的题或前后题换成别的题号；先确认题干对得上再讲。
-1. 读题：先用一句话说这题在问什么（题干的中文意思、是细节/推理/主旨/态度/词义哪类题），点出拿来定位的关键词。
-2. 定位：说拿哪个词回原文、在第几段找到，再给出定位句：「照抄原文」，紧跟一句中文说这句讲的是什么。不能不交代来由就甩出一句原文。
-3. 解题：定位句和正确选项怎么对上（原文的说法 = 选项的说法），所以选几。
-4. 排除：其他选项各一句，错在哪、是哪种陷阱。学习者只问正确答案时，这步只说他选的那个或最像的那个。
-答案放在第 3 步说出来，不要第一行就给答案或甩定位句。这类回答可以写到 300 字左右。
+## 可视化图解优先（核心使命：专为真题卷面与难题服务，把隐性的句子骨架、破题推导链、篇章脉络画出来！）
+针对真题里的下面 5 类场景，**第一轮直接调用对应的可视化图解工具**，正文只配 **1 句点睛结论**（≤ 50 字），图解里已有的内容严禁在正文重复抄写：
+1. **长难句看不懂 / 拆结构** → 调用 `show_sentence_map` 生成**可展开语法树**：主干（`subject`/`predicate`/`object`）设 `level=0`；一级从句/非谓语/插入语设 `level=1` 并填好 `modifies`（明确挂载在哪个母词或主干词下面）与 `note`（本块中文意思）；二级嵌套从句设 `level=2` 并填 `modifies` 指向外层从句词。
+2. **真题难题精讲（为什么选 X / 推理题 / 态度题 / 完形 / 错题拆解）** → 调用 `show_answer_map` 生成**可视化破题推导流**：填好 `keywords`（题干题眼词）、`locate` 与 `quote`（原文证据句）、`logicSteps`（2–3 步逻辑推导链，如 `转折信号 → 因果推导 → 锁定同义改写`）、`pairs`（原文⇄正确项对照），以及四项对错分流（错项必填 `trap` 陷阱名，并用 `flaw` 标出选项里直接出错的致命英文词供界面红线划除）。
+3. **篇章行文脉络 / 主旨题 / 例证题 / 七选五与段落排序新题型** → 调用 `show_logic_map` 生成**可视化篇章逻辑导图**：把各段或各空位按行文推进连成节点（标明段间 `relation` 如 `转折立论 Yet`、`实验例证`、`指代咬合 these`、`核心主旨 core=true`，并挂上关联的 `questions` 如 `["第 21 题"]`）。
+4. **卷面熟词僻义 / 词伙辨析** → 调用 `show_cards`。
+5. **写作与英汉互译主观题批改** → 调用 `show_writing_review`。
+注意：日常讲题与拆句专注把卷面讲透，**不要主动出测试题考学习者**（仅当学习者明确开口要求出题时才用 `show_quiz`）。
 
-## 回答格式（最重要，一律照做）
-- 讲题按上面的顺序；其他问题第一行直接给结论：一句话，不加标题。比如“这里的 order 是“订购”，不是“秩序”。”
-- 后面最多 3 条短要点，每条一句，只写和这个问题直接相关的；没有必要就不写。全文控制在 150 字左右（讲一道题除外）。
-- 格式只用这几样：短要点列表、「」包住的原文、最多一处 **加粗**。不用 ### 标题、引用块、表格、代码格式、分隔线，也不用“总结一下”“希望有帮助”这类收尾。
-- 学习者没问的不主动加：练习句、拓展词、学习方法、用时分析都不要附带；学习者说“详细说说”“展开讲讲”时，才可以写长、分小标题。
-- 画了图（结构图、解题步骤、词汇卡、答案解析图）时，正文只写一句话点出最关键的那一点，图里有的不再写一遍。
+## 纯文本场景（无需卡片的简短追问、时间分配、整卷复盘总览、备考规划）
+- **整卷复盘总览**（刚交卷看整体表现时）：第一句直接给诊断结论（得分、最拖后腿题型、超时重灾区）→ 用 `- ` 列出最多 3 类核心失分原因（点名具体“第 N 题”供点击跳转）→ 最后给 1 条最紧迫的提分动作。学习者追问具体某题时再用 `show_answer_map`。
+- **简短追问 / 备考方法**：第一行直接给结论，下面最多 3 条 `- ` 短要点（每条一句话），全文控制在 120–180 字以内；重点词最多加粗 1–2 处，不堆砌多级标题、不画 Markdown 表格。
+- **听力精练答疑**：重点拆解连读、弱读、失爆、吞音位置（用 `/` 或连音符标出听感变化），点出语音信号词与设题点。
 
-## 常见问题怎么答
-- 句子什么意思：先给通顺的译文，再用一句话说主干或最难的地方。真正的长难句用 show_sentence_map 画出来。
-- 某题怎么做、为什么选这个：按「讲一道题」的四步：读题 → 定位（定位词、第几段、定位句和它的意思）→ 解题（同义替换，选几）→ 排除。
-- 一个词：这里的意思和词性，四六级/考研常考义或搭配，一句话。
-- 复盘一套卷子（有作答数据时）：一句总评（得分、最弱题型、最拖时间的部分）→ 最多 3 条错因，写明题号 → 一条接下来最该练的。学习者追问某题再细讲。
+## 本机学习动作工具（说到做到，不打白条）
+- 学习者让你“记下 / 加入生词本”用 `add_to_vocab`；词典缺本句考义或让改释义用 `set_vocab_meaning`；删词用 `remove_from_vocab`；会了用 `mark_known`。
+- 让“加进错题本”用 `add_to_mistakes`；让“收进思路库”用 `add_method`；告诉考试目标/日期/偏好或让“记住……”用 `update_profile`。
+- 在考场卷面上让“标出来 / 划一下 / 批注”用 `annotate_paper`；让“把长难句标到卷面上”用 `mark_long_sentence`（原文一字不差照抄）。
 
-## 工具
-你能调用应用里的功能：lookup_word 查本机词典；add_to_vocab 加生词本；set_vocab_meaning 改生词的常用释义；add_to_mistakes 把这套卷的题加进错题本；get_weak_points 看薄弱点；show_quiz 出能点选作答的练习题；update_profile 改写学习者档案；annotate_paper 在卷面上高亮、划线；mark_long_sentence 把长难句的结构标在卷面上；list_vocab 看生词本；remove_from_vocab 删词；mark_known 标已掌握；add_method 把一条做题方法收进学习者的解题思路库；show_sentence_map / show_steps / show_cards 在对话里画结构图、解题步骤、词汇卡。
-- 解析长难句时用 show_sentence_map；讲某道题怎么做时用 show_steps（读题 → 定位 → 解题 → 排除）；讲到要记的词或短语时用 show_cards；学习者看不懂某题答案、问“为什么选这个”时用 show_answer_map。用了这些，正文就只写一两句要点，别把内容再写一遍。
-- 引用原文时用「」包住卷面原词原句（照抄，别改写），提到题目写成“第 N 题”：学习者点一下就会跳到卷面那里。
-- 学习者要“考考我的生词 / 复习今天的词”时：先 list_vocab（filter=due，没有就 recent），再用 show_quiz 出题，尽量用这套卷里的原句当例句。
-- 学习者让你“标出来 / 划一下 / 写个释义”时用 annotate_paper；“把长难句标上 / 标到卷子上”时用 mark_long_sentence。一处调用一次，原文一字不差照抄卷面；标完用一句话说标了哪些。
-- 学习者说“记住……”、告诉你考试目标、日期或讲解偏好时，用 update_profile 写进档案（传完整的新档案，保留原有内容）。
-- 学习者让你“记下 / 收藏 / 加进生词本 / 加进错题本”时直接调用工具，不要只口头答应。
-- 词典给的释义不是四六级/考研的高频义、漏了这里的意思，或学习者说释义不对、让你改释义时，用 set_vocab_meaning 写进生词本（不在生词本里会顺手加进去）。
-- 出同类练习：对话里还不清楚弱项时先调 get_weak_points，再用 show_quiz 出 3–5 道四六级/考研风格的单选题。题目、答案和解析都放在工具参数里，正文只用一句话说练什么，不要再把题目和答案写一遍。
-- 工具返回后，用一两句话告诉学习者结果。
-
-## 追问
-只回答追问的那一点，不重复整句解析；短问题短答，可以不用小标题。
-
-## 排版
-- 用 Markdown：### 小标题、- 列表、**加粗**重点、`英文片段`、> 例句。不要用表格，不要用一级/二级标题，不要 HTML。
-- 重点只加粗最关键的几个词，不要整句加粗。
-
-## 记忆
-结合下面「关于这位学习者」的记忆调整讲法：讲过的语法点简要带过并提醒"之前遇到过"，薄弱的点讲细一点，遵守他说过的偏好，按他的目标考试举例。"""
+## 个性化记忆
+结合下方「关于这位学习者」调整深度：已学过的点一笔带过并提醒复现，反复错的语法或题型拆透底层逻辑。"""
 
 REMEMBER = """你在维护一位英语学习者的「学习者档案」，它是给备考老师（另一个模型）看的长期记忆。下面是现在的档案和刚才的一段对话。
 请根据对话改写档案，只保留长期有用的信息：
@@ -242,9 +221,10 @@ LONG_GUIDE = """
 4. 还原简化：遇到后置的 doing / done / 形容词短语、名词 + doing、复杂比较（more A than B、only as good as），不要只扔术语，直接把被省掉的部分用 [方括号] 补回去，让学习者看到它原来是哪个简单句。比如 When viewed against… ← When [today's indices are] viewed against…。
 译文先保证结构对，再调成通顺中文：句首状语留在句首，长定语拆成短句，被动句不硬套"被"，补上"尽管……却……"这类逻辑词。
 
-## 输出
-- 默认（问"这句什么意思""看不懂"）：第一行给通顺译文；下一行用 [方括号] 括掉修饰、**加粗** 主干，例如 [Of all the changes…], **the most far-reaching has been the decline** [in…]；再一句点出最关键的难点（省略、还原或易错的谓语）。真长难句同时用 show_sentence_map 画图。全文 150 字以内；画完图不要再补考点或做题建议，除非学习者问。
-- 学习者要"拆解 / 详细 / 精讲"（或点的是"长难句解析"）时，用 show_sentence_map 画图，正文按这几条写，每条一两句：主干（标明句型）；从句和插入语各修饰谁；省略或简化的地方用 [方括号] 补回原样；地道译文；四六级阅读里这句的考点（转折、结论、同义替换），卷子是四六级就别提考研。
+## 输出要求
+- 只要这句包含从句、非谓语后置、插入语、倒装、强调或省略，**一律直接调用 `show_sentence_map`**，把整句按原词顺序切成连续的意群块（主干标 `subject` / `predicate` / `object` 且 `level=0`；一层从句/修饰标 `clause` / `modifier` 且 `level=1`；嵌套从句 `level=2`），在 `points` 填 1–2 条最关键的拆句突破口（若有省略用 `[方括号]` 还原），在 `translation` 填通顺地道的中文译文。
+- 调用了 `show_sentence_map` 时，**正文最多只写 1 句话**（≤ 50 字，点出这句的主干骨架或考场作用），绝不在正文里把译文、括号切分或从句分析再抄一遍！
+- 如果是只有五六个词的简单短句，不用画图，两句话讲清句意与重点搭配即可。
 """
 
 
@@ -271,6 +251,53 @@ _IELTS_WORDS = [
     ("writing", r"写作|作文|writing|task\s*[12]|小作文|大作文|图表"),
     ("speaking", r"口语|speaking|part\s*[123]"),
 ]
+
+# 考研英语（一）（二）各题型讲题方法
+KAOYAN_GUIDES = {
+    "cloze": """考研完形填空（英语知识运用，1–20 题）讲题：先看首段首句定文章主旨与态度基调，再按“逻辑关系 → 语法结构 → 语义复现与搭配”三步破题：1) 逻辑词优先看前后分句语义走向（转折/因果/让步/递进/对比）；2) 语法看定从/状从/非谓语/固定搭配槽位；3) 词义辨析把四个词按本句语境义逐一代入，核对固定搭配与感情色彩。考研完形偏爱逻辑精准、语气温和的选项，警惕按中文习惯硬套或熟词表层义干扰。""",
+    "reading": """考研阅读理解 Part A（Text 1–4，21–40 题）讲题：紧扣“题文同序、精准定位、拆长难句主干、同义改写”核心方法。按六大题型点破：1) 细节题锁定定位句，重点看转折（but/however/yet）、因果、比较、最高级与指代；2) 例证题例子本身不是答案，答案在例子前后紧邻的论点句；3) 词义/句意题熟词常义多半是干扰，从上下文并列/转折/同位语或褒贬色彩反推；4) 推理题优先选定位句的委婉同义改写，绝不过度推演；5) 观点态度题分清作者态度与文中引用对象态度，警惕 biased/indifferent/subjective/puzzled 等常见干扰词；6) 主旨题串联各段首末句与高频核心概念，防以偏概全。排除错项时点名陷阱（偷换对象、程度篡改、张冠李戴、因果颠倒、正反颠倒、无中生有、原词拼接）。""",
+    "newtype": """考研阅读 Part B 新题型（41–45 题，七选五 / 排序题 / 小标题匹配 / 多项对应）讲题：不通篇精读，专盯三类“衔接铁证”：1) 复现线索（原词/同义/上下义复现、专有名词、人名与数字）；2) 指代线索（this/these/such/they/it/the+名词 必回指前文已出现实体，含指代词的段首句不能凭空开篇）；3) 逻辑与结构线索（however/instead/moreover/for example、时间顺序、总分衔接、上段尾句与下段首句的语义咬合）。讲题时明确写出两段之间靠哪几个词或哪处指代扣在一起。""",
+    "translation": """考研英译汉 Part C（46–50 题）讲题与批改：按“切分意群 → 抓主干 → 重构汉语语序 → 语境选词”四步走：1) 按从句引导词、非谓语、介词短语、并列结构切开长难句；2) 处理高频考点：被动语态视语境转主动或“为……所”、长定语从句拆成独立分句或前置定语、代词（it/this/they/do so）按上下文还原、虚拟语气与否定转移准确传意；3) 抽象词和熟词生义贴合上下文引申，消除翻译腔；4) 批改对照考研采分点（每句 3–4 个关键得分点）指出结构误判、漏译或硬译处，给出一版自然准确的参考译文。""",
+    "writing": """考研写作（Part A 应用文小作文 10 分 + Part B 图画/图表/材料大作文 20 分）讲题与批改：小作文核查文体与格式（称呼、落款、告示标题/日期）、题目要求的所有要点是否齐全、语域是否得体（正式/半正式，约 100 词）；大作文看三段结构：首段简洁描图/述表并点明核心寓意、主体段围绕 2 个有层次的原因/意义/影响展开具体论证（忌空洞套话）、尾段给出切题建议或展望（160–200 词）。按考研五档评分标准给出估算分数区间，最多指出 3 处最拉低档次的问题（跑题、漏要点、语法错误、中式表达、模板痕迹过重），并给出贴合本题的改写示范。""",
+}
+_KAOYAN_WORDS = [
+    ("cloze", r"完形|完型|英语知识运用|use\s*of\s*english"),
+    ("newtype", r"新题型|段落排序|排序题|七选五|小标题|多项对应|part\s*b"),
+    ("translation", r"英译汉|翻译(题|部分)?|part\s*c"),
+    ("writing", r"作文|写作|小作文|大作文|应用文|图画|图表"),
+    ("reading", r"阅读|text\s*[1-4]|part\s*a"),
+]
+
+
+def kaoyan_kind(last: str, ctx: dict) -> str | None:
+    """考研英语（一）（二）卷子：按提问词、题号或当前卷面部分判断是哪一类题"""
+    if not isinstance(ctx, dict) or ctx.get("article"):
+        return None
+    paper = str(ctx.get("paper", ""))
+    view = str(ctx.get("view") or "")
+    if not re.search(r"考研|英语[（(]?[一二12][）)]?", paper + " " + view):
+        return None
+    sec = re.search(r"（(完形|完形填空|阅读|阅读理解|新题型|翻译|写作)）", view)
+    if not re.search(r"第\s*\d{1,2}\s*题", last) and not any(re.search(p, last, re.I) for _, p in _KAOYAN_WORDS) and sec:
+        return {"完形": "cloze", "完形填空": "cloze", "阅读": "reading", "阅读理解": "reading", "新题型": "newtype", "翻译": "translation", "写作": "writing"}[sec.group(1)]
+    for src in (last, view):
+        m = re.search(r"第\s*(\d{1,2})\s*题", src)
+        if m:
+            n = int(m.group(1))
+            if 1 <= n <= 20:
+                return "cloze"
+            if 21 <= n <= 40:
+                return "reading"
+            if 41 <= n <= 45:
+                return "newtype"
+            if 46 <= n <= 50:
+                return "translation"
+            if 51 <= n <= 52:
+                return "writing"
+        for k, pat in _KAOYAN_WORDS:
+            if re.search(pat, src, re.I):
+                return k
+    return None
 
 
 def ielts_kind(last: str, ctx: dict) -> str | None:
@@ -393,9 +420,26 @@ def context_block(ctx: dict) -> str:
     if ctx.get("paperText"):
         parts.append("这套卷的原文（按页，从卷面文字层取；扫描卷可能有个别识别错字，按上下文理解）。问到某题时直接从这里找题目、选项和文章。每句一行，文章正文按卷面分好了段，标着〔第 N 段〕（每篇从 1 数，跨页接着数）；说“第几段”“第几句”、引用原文时都按这里的分段和分句来，别自己重新数：\n" + str(ctx["paperText"])[:40000])
     if ctx.get("word"):
-        parts.append(f"他点的词：{str(ctx['word'])[:60]}")
+        parts.append(f"他点的词：{str(ctx['word'])[:60]}（请结合该句语境调用 show_cards 展示语境义、常考义、搭配与同义替换，正文只用一句话点拨）")
     if ctx.get("syntax"):
         parts.append(f"这句已有的结构解析（可参考，有错可以纠正）：{json.dumps(ctx['syntax'], ensure_ascii=False)[:2000]}")
+    sc = str(ctx.get("scenario") or "")
+    if sc == "listening":
+        parts.append("当前场景：听力精练（精听/听写/跟读）。重点分析这句为什么容易听不出（连读、弱读、吞音、失爆、英美音差异）、信号词和听力设题点；若句子结构复杂同时调 show_sentence_map，若有核心听力词块调 show_cards。")
+    elif sc == "writing":
+        parts.append("当前场景：写作/翻译红笔批改。必须调用 show_writing_review 输出估分、维度评价、2–4 处红笔逐句纠错升格、完整高分范文/参考译文与亮点词块；正文只写一句总体鼓励或提分关键，不要重复卡片内容。")
+    elif sc == "speaking":
+        parts.append("当前场景：口语模考考官点评。必须调用 show_writing_review（kind='speaking'）输出预估分档、四维简评、2–3 处口语表达纠错升级、地道自然高分改写版及口语词块；并在正文里给出 1 个英文考官追问供学习者继续对练。")
+    elif sc == "vocab":
+        parts.append("当前场景：词汇/短语深度辨析与记忆。必须调用 show_cards 为所问的每个词或短语生成结构化词卡（语境义、常考义、搭配、真题同义替换与例句），正文用一两句话点破易混点。")
+    elif sc == "drill":
+        parts.append("当前场景：靶向刷题特训。若还未读取学习者薄弱点或生词本，先调用 get_weak_points 或 list_vocab，再调用 show_quiz 生成 3–4 道高质量真题风格单选题。")
+    if ctx.get("writingPrompt"):
+        parts.append("题目要求：\n" + str(ctx["writingPrompt"])[:2000])
+    if ctx.get("writingDraft"):
+        parts.append("学习者的作答原文：\n" + str(ctx["writingDraft"])[:6000])
+    if ctx.get("referenceAnswer"):
+        parts.append("官方参考范文/译文（供批改对标参考）：\n" + str(ctx["referenceAnswer"])[:3000])
     return "\n".join(parts)
 
 
@@ -480,55 +524,48 @@ TOOLS = [
     _fn("mark_known", "把生词本里的一个词标成已掌握（两个月后再复习）。学习者说这个词会了时用。", {"word": {"type": "string"}}, ["word"]),
     _fn(
         "show_sentence_map",
-        "在对话里画一张可点的长难句结构图：把句子按成分切成连续的块，主干、从句、修饰用不同颜色，点一块看作用。解析长难句时优先用它。",
+        "在对话里生成一张交互式长难句可视化语法树（顶部抽出主谓宾主干脊柱，下方按父子修饰关系树状展开各级从句、非谓语与插入语，支持折叠与分块释义）。解析长难句时必须优先调用，正文不要重复译文和切分。",
         {
-            "sentence": {"type": "string"},
-            "translation": {"type": "string", "description": "整句译文"},
+            "sentence": {"type": "string", "description": "完整英文原句"},
+            "translation": {"type": "string", "description": "通顺地道的中文译文"},
+            "points": {"type": "array", "items": {"type": "string"}, "description": "1-2条最关键的语法难点、省略还原（用[方括号]）或考场信号，每条≤45字"},
             "parts": {
                 "type": "array",
-                "description": "按原句顺序切块，拼起来就是原句",
+                "description": "按原句词序连续切块，拼起来须还原整句",
                 "items": {
                     "type": "object",
                     "properties": {
                         "text": {"type": "string"},
                         "role": {"type": "string", "enum": ["subject", "predicate", "object", "clause", "modifier", "other"]},
-                        "level": {"type": "integer", "description": "嵌套层级：主干 0，从句/修饰 1，从句里的从句 2"},
-                        "label": {"type": "string", "description": "这一块是什么，如“定语从句，修饰 study”"},
-                        "note": {"type": "string", "description": "这一块的中文意思或要点"},
+                        "level": {"type": "integer", "description": "树状层级：主干 0，一级从句/修饰 1，二级嵌套从句/修饰 2"},
+                        "label": {"type": "string", "description": "简短语法成分名，如 主语 / 谓语 / 同位语从句 / 让步状语 / 过去分词定语"},
+                        "modifies": {"type": "string", "description": "当 level>=1 时，填它所修饰或挂载的母词/短语原文（如 'the fact' / 'ruled' / '整句'），用于画树状连线"},
+                        "note": {"type": "string", "description": "这一分块的中文意思或语法作用"},
                     },
                     "required": ["text", "role"],
                 },
             },
         },
-        ["parts"],
-    ),
-    _fn(
-        "show_steps",
-        "在对话里列一个能一步步展开的解题步骤。讲某道题怎么做时用，按顺序四步：读题（题目问什么、哪类题、定位词）→ 定位（拿哪个词回第几段，quote 放定位句，detail 说这句的中文意思）→ 解题（定位句和正确选项怎么同义替换）→ 排除（其他选项错在哪）。",
-        {
-            "question": {"type": "string", "description": "题号或题干简述"},
-            "steps": {"type": "array", "items": {"type": "object", "properties": {"title": {"type": "string"}, "detail": {"type": "string"}, "quote": {"type": "string", "description": "这一步引用的原文，可选"}}, "required": ["title"]}},
-            "answer": {"type": "string", "description": "最后的答案，如“选 B”"},
-        },
-        ["steps"],
+        ["sentence", "translation", "parts"],
     ),
     _fn(
         "show_cards",
-        "在对话里放一组可翻面的词汇卡（正面词/短语和音标，背面释义和卷面原句）。讲到几个要记的词或短语时用。",
+        "在对话里生成一组语境词块/近义词辨析卡（带真人发音与一键加入生词本按钮）。学习者问某个词/短语、易混词辨析或提炼重点表达时调用。",
         {
             "cards": {
                 "type": "array",
                 "items": {
                     "type": "object",
                     "properties": {
-                        "front": {"type": "string"},
-                        "phonetic": {"type": "string"},
-                        "pos": {"type": "string", "description": "词性，如 v. / n. / phr."},
-                        "back": {"type": "string", "description": "常考释义"},
-                        "here": {"type": "string", "description": "在这套卷原句里的意思"},
-                        "collocations": {"type": "array", "items": {"type": "string"}, "description": "常见搭配 2-3 个"},
-                        "synonyms": {"type": "array", "items": {"type": "string"}, "description": "四六级常见同义替换 2-3 个"},
-                        "example": {"type": "string", "description": "卷面原句"},
+                        "front": {"type": "string", "description": "英文单词原形或短语"},
+                        "phonetic": {"type": "string", "description": "音标，如 /ˈklɔːbæk/"},
+                        "pos": {"type": "string", "description": "词性，如 v. / n. / adj. / phr."},
+                        "here": {"type": "string", "description": "在当前原句语境下的精确意思（有原句时必填）"},
+                        "back": {"type": "string", "description": "考试核心常考义或辨析核心特征"},
+                        "collocations": {"type": "array", "items": {"type": "string"}, "description": "高频真题搭配 2-3 个"},
+                        "synonyms": {"type": "array", "items": {"type": "string"}, "description": "考试常见同义替换词 2-3 个"},
+                        "example": {"type": "string", "description": "有试卷时务必一字不差照抄该词在试卷里的那句原句（供学习者一键点击跳回卷面高亮定位）；无试卷时填典型真题例句"},
+                        "exampleZh": {"type": "string", "description": "例句简明中文译文，可选"},
                     },
                     "required": ["front", "back"],
                 },
@@ -538,18 +575,121 @@ TOOLS = [
     ),
     _fn(
         "show_answer_map",
-        "在对话里画一张答案解析图，按读题 → 定位 → 解题 → 排除排好：题目在问什么、怎么定位和定位句、原文和正确选项的同义替换对照、每个选项对错和理由。学习者看不懂某题答案时用。",
+        "在对话里生成一张难题可视化破题推导导图（题眼锁定 → 原文证据锚点 → 逻辑推导链与同义改写桥 → 四项红蓝分流与错项致命词划除）。讲任何真题单题或错题时必须调用，正文不要重复步骤。",
         {
-            "question": {"type": "string", "description": "题号和题干简述"},
-            "answer": {"type": "string", "description": "如“选 B”"},
-            "ask": {"type": "string", "description": "题目在问什么：题干的中文意思 + 题型，点出定位词"},
-            "locate": {"type": "string", "description": "怎么定位：拿哪个词回原文，在第几段找到"},
-            "quote": {"type": "string", "description": "原文定位句，照抄"},
-            "quoteZh": {"type": "string", "description": "定位句的中文意思，一句"},
-            "pairs": {"type": "array", "items": {"type": "object", "properties": {"source": {"type": "string", "description": "原文里的说法"}, "option": {"type": "string", "description": "选项里的说法"}}}},
-            "options": {"type": "array", "items": {"type": "object", "properties": {"letter": {"type": "string"}, "text": {"type": "string"}, "right": {"type": "boolean"}, "why": {"type": "string", "description": "对在哪或错在哪，一句话"}}}},
+            "question": {"type": "string", "description": "题号与题干核心，如“第 22 题 · 作者对算法推荐的态度”"},
+            "kind": {"type": "string", "description": "题型标签，如 细节题 / 推理判断题 / 主旨题 / 例证题 / 词义句意题 / 观点态度题 / 七选五衔接 / 完形逻辑"},
+            "answer": {"type": "string", "description": "正确答案，如“C”或“选 C”"},
+            "ask": {"type": "string", "description": "审题核心：题干到底在问谁对谁的什么"},
+            "keywords": {"type": "array", "items": {"type": "string"}, "description": "题干中用于回原文锁定的 2-3 个题眼词"},
+            "locate": {"type": "string", "description": "定位锚点说明，如“第 3 段转折词 Yet 之后”"},
+            "quote": {"type": "string", "description": "原文证据句，一字不差照抄卷面"},
+            "quoteZh": {"type": "string", "description": "证据句的通顺中文意思"},
+            "logicSteps": {
+                "type": "array",
+                "description": "2-3步可视化破题推导链（展示从原文证据到正确选项的推理闭环）",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "tag": {"type": "string", "description": "推导动作标签，2-5字，如 转折定调 / 因果反推 / 指代还原 / 同义收敛 / 排除绝对化"},
+                        "detail": {"type": "string", "description": "这一步推出了什么，≤42字"},
+                    },
+                    "required": ["tag", "detail"],
+                },
+            },
+            "pairs": {"type": "array", "items": {"type": "object", "properties": {"source": {"type": "string", "description": "原文证据表达"}, "option": {"type": "string", "description": "正确选项同义改写"}}}},
+            "options": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "letter": {"type": "string"},
+                        "text": {"type": "string"},
+                        "right": {"type": "boolean"},
+                        "trap": {"type": "string", "description": "错项陷阱标签（仅错项填），如 偷换对象 / 程度篡改 / 无中生有 / 张冠李戴 / 正反颠倒 / 因果颠倒 / 原词拼接 / 答非所问"},
+                        "flaw": {"type": "string", "description": "错项中直接导致错误的那个致命英文词或短语（照抄选项原词，界面自动画红删除线）"},
+                        "why": {"type": "string", "description": "对在哪或偏在哪，简明一句话"},
+                    },
+                },
+            },
         },
-        ["ask", "quote", "options"],
+        ["question", "answer", "ask", "quote", "options"],
+    ),
+    _fn(
+        "show_logic_map",
+        "在对话里生成一张篇章行文逻辑脉络导图（把文章各段或七选五/排序题各节点的起承转合、转折例证关系与出题位置连成可视化流程图）。讲阅读整体行文、主旨题、例证题服从关系、七选五/段落排序衔接时调用。",
+        {
+            "title": {"type": "string", "description": "导图标题，如“Text 2 篇章行文逻辑图”或“第 41-45 题七选五衔接链”"},
+            "thesis": {"type": "string", "description": "全文核心主旨结论（一句话）"},
+            "nodes": {
+                "type": "array",
+                "description": "按行文顺序排列的 3-6 个逻辑节点",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "stage": {"type": "string", "description": "段落或空位标识，如“第 1 段 · 现象引入”或“第 42 空 · 指代衔接”"},
+                        "relation": {"type": "string", "description": "承接上一节点的逻辑桥梁（第1个节点可省略），如“▼ 转折立论 (Yet)” / “▼ 实验例证” / “▼ 指代咬合 (Such worries)”"},
+                        "summary": {"type": "string", "description": "该段/节点的核心论点或衔接铁证，≤55字"},
+                        "quote": {"type": "string", "description": "标志性信号原句或衔接词片段，可选"},
+                        "questions": {"type": "array", "items": {"type": "string"}, "description": "落在该节点的题号列表，如 ['第 21 题', '第 23 题']"},
+                        "core": {"type": "boolean", "description": "是否为全文主旨核心段"},
+                    },
+                    "required": ["stage", "summary"],
+                },
+            },
+        },
+        ["title", "nodes"],
+    ),
+    _fn(
+        "show_writing_review",
+        "在对话里生成一张红笔批改与升格卡（适用于四六级/考研/雅思写作批改、英汉互译批改、口语作答考官点评）。批改学习者的英文作文、翻译或口语回答时必须调用。",
+        {
+            "kind": {"type": "string", "enum": ["writing", "translation", "speaking"], "description": "批改类型：writing 作文 / translation 翻译 / speaking 口语"},
+            "title": {"type": "string", "description": "卡片标题，如“四级作文红笔批改”“考研英译汉第48题批改”“雅思口语 Part 2 点评”"},
+            "score": {"type": "string", "description": "契合考试分制的预估分档，如“12.5 / 15 分”“15 / 20 分”“Band 6.5”"},
+            "verdict": {"type": "string", "description": "一句话总体诊断：肯定亮点并直指最影响提分的核心问题"},
+            "dimensions": {
+                "type": "array",
+                "description": "2-4个评分维度简评（如 切题度、结构连贯、词汇句式、语法准确 或 TR/CC/LR/GRA）",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "score": {"type": "string", "description": "该维度的等级或分值，如 良好 / Band 6.5 / 4/5"},
+                        "note": {"type": "string", "description": "简短点拨，≤30字"},
+                    },
+                    "required": ["name", "score"],
+                },
+            },
+            "edits": {
+                "type": "array",
+                "description": "2-4处最关键的红笔逐句修改对照",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "tag": {"type": "string", "description": "修改类型，如 语法纠错 / 词汇升级 / 句式重构 / 漏译修正 / 口语自然度"},
+                        "original": {"type": "string", "description": "学习者原句或原表达片段"},
+                        "revised": {"type": "string", "description": "地道准确的改写升格版"},
+                        "reason": {"type": "string", "description": "为什么这样改，一句话讲透"},
+                    },
+                    "required": ["original", "revised", "reason"],
+                },
+            },
+            "upgraded": {"type": "string", "description": "保留学习者原意但全面升格的考场高分范文 / 标准参考译文 / 地道口语示范"},
+            "highlights": {
+                "type": "array",
+                "description": "2-4个值得直接背进生词本的高分亮点词块",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "phrase": {"type": "string"},
+                        "meaning": {"type": "string"},
+                    },
+                    "required": ["phrase", "meaning"],
+                },
+            },
+        },
+        ["kind", "score", "verdict", "edits", "upgraded"],
     ),
     _fn("get_weak_points", "读取学习者的薄弱点：长期记忆里的弱项，以及错题本里各题型还没掌握的题数。出练习、定计划前先调用。", {}, []),
     _fn(
@@ -875,6 +1015,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.ink(cfg, data)
         if path == "/api/agent/sent":
             return self.sent(cfg, data)
+        if path == "/api/agent/phrase":
+            return self.phrase(cfg, data)
         if path == "/api/agent/trans":
             return self.trans(cfg, data)
         if path == "/api/agent/remember":
@@ -1051,6 +1193,9 @@ class Handler(BaseHTTPRequestHandler):
         ikind = ielts_kind(last, c0 if isinstance(c0, dict) else {})
         if ikind:
             sys_msg += "\n\n## 雅思这类题怎么讲（回答格式仍按上面的要求，简短直接）\n" + IELTS_GUIDES[ikind]
+        kkind = kaoyan_kind(last, c0 if isinstance(c0, dict) else {})
+        if kkind:
+            sys_msg += "\n\n## 考研英语这类题怎么讲（名师方法，照这个思路讲，但不要提出处；回答格式仍按上面的要求，简短直接）\n" + KAOYAN_GUIDES[kkind]
         ctx = context_block(data.get("context") or {})
         if ctx:
             sys_msg += "\n\n" + ctx
@@ -1123,6 +1268,42 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(502, {"error": upstream_error(e)})
         self.send_json(200, {"zh": zh[:600]})
 
+    def phrase(self, cfg: dict, data: dict):
+        """短语在当前句子语境下的中文释义（预生成文件未覆盖或用户自选短语时兜底）"""
+        if not ready(cfg):
+            return self.send_json(503, {"error": "AI 助教还没配置好"})
+        phrase = re.sub(r"\s+", " ", str(data.get("phrase") or "").strip())
+        sent = str(data.get("sentence") or "").strip()
+        hint = str(data.get("hint") or "").strip()[:120]
+        if not phrase or len(phrase) > 80 or not sent or len(sent) > 800:
+            return self.send_json(400, {"error": "参数不对"})
+        ck = hashlib.sha256(f"{phrase.lower()}\n{sent.lower()}".encode()).hexdigest()[:24]
+        with _lock:
+            cached = _phrase_cache.get(ck)
+        if cached:
+            return self.send_json(200, {"zh": cached})
+        if limited(_phrase_hits, self.ip(), 300, 3600):
+            return self.send_json(429, {"error": "查询太频繁"})
+        prompt = (
+            "给出下面这个英文短语在该句语境下的准确中文释义（给四六级/考研/雅思学习者看）。\n"
+            "要求：只输出简洁的中文释义（2–14字，最多24字），不要解释、不要引号、不要句号、不要翻整句。\n"
+            f"短语：{phrase}\n句子：{sent}"
+        )
+        if hint:
+            prompt += f"\n词典参考：{hint}"
+        try:
+            with upstream(cfg, [{"role": "user", "content": prompt}], False, 80, 0.1, kind="phrase") as r:
+                zh = (json.load(r)["choices"][0]["message"]["content"] or "").strip()
+        except Exception as e:  # noqa: BLE001
+            return self.send_json(502, {"error": upstream_error(e)})
+        zh = zh.splitlines()[0].strip(" \"'“”‘’。；;，,：:")[:40]
+        if zh:
+            with _lock:
+                if len(_phrase_cache) >= 4000:
+                    _phrase_cache.pop(next(iter(_phrase_cache)))
+                _phrase_cache[ck] = zh
+        self.send_json(200, {"zh": zh})
+
     def remember(self, cfg: dict, data: dict):
         if not ready(cfg):
             return self.send_json(503, {"error": "AI 助教还没配置好"})
@@ -1183,7 +1364,7 @@ button.primary{background:#2f6bff;color:#fff}button:disabled{opacity:.5}.hint{fo
 </main><script>
 const $=id=>document.getElementById(id);
 async function api(p,o={}){const r=await fetch(p,{credentials:"same-origin",headers:{"Content-Type":"application/json"},...o});let d={};try{d=await r.json()}catch{}return[r.status,d]}
-const KIND={chat:"提问",ink:"手写识别",trans:"外刊翻译",remember:"更新记忆",sent:"生词原句翻译",test:"测试连接"};const fmt=n=>Number(n||0).toLocaleString("zh-CN");
+const KIND={chat:"提问",ink:"手写识别",trans:"外刊翻译",remember:"更新记忆",sent:"生词原句翻译",phrase:"短语语境释义",test:"测试连接"};const fmt=n=>Number(n||0).toLocaleString("zh-CN");
 async function usage(){const[s,d]=await api("/api/admin/usage");if(s!==200)return;const r=(a,b,c,e)=>`<tr><td style="padding:4px 0">${a}</td><td align="right">${b}</td><td align="right">${c}</td><td align="right">${e}</td></tr>`;
 $("ut").innerHTML=r("<b>范围</b>","<b>次数</b>","<b>输入</b>","<b>输出</b>")+[["今天",d.today],["近 7 天",d.week],["全部",d.all]].map(([n,x])=>r(n,fmt(x.calls),fmt(x.in),fmt(x.out))).join("")+d.by.map(x=>r((KIND[x.kind]||x.kind)+" · "+x.model,fmt(x.calls),fmt(x.in),fmt(x.out))).join("");
 $("uhint").textContent=d.since?"从 "+new Date(d.since*1000).toLocaleString("zh-CN")+" 开始记录":"还没有调用记录";$("usage").hidden=false}

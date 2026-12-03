@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 /** 单词：背单词、词书、生词本三页共用的顶部切换（侧边栏只有一个"单词"入口） */
 export const WORD_PAGES = [
   { to: "/review", label: "背单词" },
+  { to: "/review/digest", label: "瞬猜词尺" },
   { to: "/vocab", label: "生词本" },
   { to: "/roots", label: "记忆树" },
   { to: "/books", label: "词书" },
@@ -22,6 +23,7 @@ export function WordsTabs({ pages = WORD_PAGES, label = "单词" }: { pages?: re
         <NavLink
           key={p.to}
           to={p.to}
+          end={p.to === "/review"}
           className={({ isActive }) =>
             cn(
               "h-9 whitespace-nowrap rounded-[8px] px-3 text-[14px] leading-9 font-medium transition-colors sm:px-4",

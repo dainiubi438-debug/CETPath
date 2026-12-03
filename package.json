@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "build:dict": "node scripts/build-dict.mjs",
+    "build:context-phrases": "python -I scripts/build_context_phrases.py",
     "build:roots": "python -I scripts/build_roots.py",
     "build:audio": "node scripts/build-audio.mjs",
     "import:sample": "python -I scripts/import_neea_sample.py cet4",

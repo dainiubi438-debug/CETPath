@@ -92,7 +92,11 @@ export function AgentSplit({
         };
   const current = chats?.find((c) => c.id === thread.id);
   const heading = sentence
-    ? `“${sentence.ctx.sentence.slice(0, 40)}”`
+    ? sentence.ctx.scenario === "writing"
+      ? sentence.ctx.question?.slice(0, 34) || "红笔批改"
+      : sentence.ctx.sentence
+        ? `“${sentence.ctx.sentence.slice(0, 40)}”`
+        : sentence.ctx.question?.slice(0, 36) || "新对话"
     : current
       ? titleOf(current)
       : "新对话";
@@ -224,7 +228,12 @@ export function AgentSplit({
                     {titleOf(c)}
                   </span>
                   <span className="text-[11px] text-[var(--ink-500)]">
-                    {c.ctx.sentence ? "句子" : "整套卷"} · {when(c.updatedAt)}
+                    {c.ctx.scenario === "writing"
+                      ? "红笔批改"
+                      : c.ctx.sentence
+                        ? "句子"
+                        : "整套卷"}{" "}
+                    · {when(c.updatedAt)}
                   </span>
                 </button>
                 <button

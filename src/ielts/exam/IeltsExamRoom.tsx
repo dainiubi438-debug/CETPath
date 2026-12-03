@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { bumpDay } from "@/lib/db";
 import { agentHeaders, useAgentEnabled } from "@/lib/agent";
 import { useSettings, setSetting } from "@/lib/settings";
 import { AgentSplit } from "@/exam/AgentSplit";
+import { PaperLinkCtx, type PaperLink } from "@/exam/paperLink";
+import type { AgentThread } from "@/exam/AgentPanel";
 import { WordCard } from "@/exam/WordCard";
-import type { TransLookup } from "@/lib/trans";
+import { sentenceKey, type TransLookup } from "@/lib/trans";
 import type { WordClick } from "@/components/WordText";
 import { IELTS_SKILLS_EN, IELTS_SKILLS_ZH } from "../data";
 import { gradeSection, isAnswered, wordCount, type GradedPerQ } from "../grade";
@@ -147,6 +150,7 @@ export function IeltsExamRoom({
   const canShowAgentBtn = review && settings.ieltsReviewAgent;
   const [agentOpen, setAgentOpen] = useState(false);
   const [agentWidth, setAgentWidth] = useState(420);
+  const [focusAgentThread, setFocusAgentThread] = useState<AgentThread | null>(null);
   const [wordHit, setWordHit] = useState<ClickedWordHit | null>(null);
   const [sentTransCache, setSentTransCache] = useState<Record<string, string>>({});
   const sentPending = useRef<Set<string>>(new Set());
@@ -1054,6 +1058,20 @@ export function IeltsExamRoom({
     [sentTransCache],
   );
 
+  const wordCardHit = useMemo<WordClick | null>(
+    () => (wordHit ? { word: wordHit.word, sentence: wordHit.sentence, rect: wordHit.rect } : null),
+    [wordHit],
+  );
+  const wordCardCtx = useMemo(
+    () => (wordHit ? { tokens: wordHit.tokens, at: wordHit.tokenIndex } : null),
+    [wordHit],
+  );
+  const wordCardAnchor = useCallback(() => (wordHit ? { word: wordHit.rect, avoid: wordHit.rect } : null), [wordHit]);
+  const wordCardBounds = useCallback(() => new DOMRect(0, 56, window.innerWidth, window.innerHeight - 112), []);
+  const wordCardSource = useMemo(() => ({ paperId: `ielts:${run.paperId}`, paperTitle: run.paperTitle }), [run.paperId, run.paperTitle]);
+  const onWordLookedUp = useCallback(() => void bumpDay({ lookups: 1 }), []);
+  const onWordClose = useCallback(() => setWordHit(null), []);
+
   // ---------- Divider Drag ----------
   const startSplitDrag = (ev: React.PointerEvent<HTMLDivElement>) => {
     if (!mainRef.current) return;
@@ -1496,7 +1514,45 @@ export function IeltsExamRoom({
                     });
                   }}
                 />
-                <div className="cbt-wc">Words: {wordCount(st.essays[String(effectivePart.part)] ?? "")}</div>
+                <div className="cbt-wc" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                  <span>Words: {wordCount(st.essays[String(effectivePart.part)] ?? "")}</span>
+                  {review && canShowAgentBtn && (st.essays[String(effectivePart.part)] ?? "").trim().length >= 10 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const draft = (st.essays[String(effectivePart.part)] ?? "").trim();
+                        const promptPlain = (effectivePart.html ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+                        const samplePlain = (activePartExplain.sample ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+                        const sig = `${draft.length}:${sentenceKey(draft.slice(0, 80))}`;
+                        setFocusAgentThread({
+                          id: `write:ielts:${run.id}:t${effectivePart.part}:${sig}`,
+                          ctx: {
+                            paper: `${run.paperTitle}（雅思写作 Task ${effectivePart.part}）`,
+                            sentence: "",
+                            scenario: "writing",
+                            writingPrompt: promptPlain,
+                            writingDraft: draft,
+                            referenceAnswer: samplePlain || undefined,
+                            question: `请按雅思写作 Task ${effectivePart.part} 官方四项标准（TR/TA、CC、LR、GRA）红笔批改我的作文，给出预估 Band 分档、逐句红笔精修与升格高分范文。`,
+                          },
+                        });
+                        setAgentOpen(true);
+                      }}
+                      style={{
+                        borderRadius: 999,
+                        padding: "5px 12px",
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        background: "var(--red-tint)",
+                        color: "var(--red)",
+                        border: "1px solid var(--danger-soft-line)",
+                        cursor: "pointer",
+                      }}
+                    >
+                      AI 红笔批改 Task {effectivePart.part}
+                    </button>
+                  )}
+                </div>
                 {review && activePartExplain.sample && (
                   <details open style={{ marginTop: 20, borderTop: "1px solid var(--line)", paddingTop: 12 }}>
                     <summary style={{ fontWeight: 700, cursor: "pointer", marginBottom: 8 }}>参考范文 Model Answer</summary>
@@ -1771,17 +1827,45 @@ export function IeltsExamRoom({
 
         {/* Review-Only Optional AI Tutor Split (NEVER rendered during exam!) */}
         {review && canShowAgentBtn && agentOpen && (
-          <AgentSplit
-            side={!isMobile}
-            width={agentWidth}
-            inset={0}
-            onWidth={setAgentWidth}
-            enabled={Boolean(agentEnabled)}
-            paperThread={agentThread}
-            sentence={null}
-            onClearSentence={() => {}}
-            onClose={() => setAgentOpen(false)}
-          />
+          <PaperLinkCtx.Provider
+            value={{
+              locate: (text, anchor) => {
+                const effAnchor = anchor || focusAgentThread?.ctx.sentence || undefined;
+                if (leftZoneRef.current && flashPassageQuotes(leftZoneRef.current, [text], effAnchor)) {
+                  if (isMobile) setMobileTab("left");
+                  return true;
+                }
+                if (rightZoneRef.current && flashPassageQuotes(rightZoneRef.current, [text], effAnchor)) {
+                  if (isMobile) setMobileTab("right");
+                  return true;
+                }
+                return false;
+              },
+              question: (n) => {
+                if (!flatQuestions.some((q) => n >= q.n && n < q.n + q.count)) return false;
+                focusQ(n);
+                requestAnimationFrame(() => {
+                  const el =
+                    rightZoneRef.current?.querySelector<HTMLElement>(`input[data-q="${n}"], button[data-q="${n}"], [data-q="${n}"]`) ??
+                    leftZoneRef.current?.querySelector<HTMLElement>(`[data-q="${n}"]`);
+                  el?.scrollIntoView({ block: "center", behavior: "smooth" });
+                });
+                return true;
+              },
+            } satisfies PaperLink}
+          >
+            <AgentSplit
+              side={!isMobile}
+              width={agentWidth}
+              inset={0}
+              onWidth={setAgentWidth}
+              enabled={Boolean(agentEnabled)}
+              paperThread={agentThread}
+              sentence={focusAgentThread}
+              onClearSentence={() => setFocusAgentThread(null)}
+              onClose={() => setAgentOpen(false)}
+            />
+          </PaperLinkCtx.Provider>
         )}
       </div>
 
@@ -1930,18 +2014,21 @@ export function IeltsExamRoom({
       )}
 
       {/* ---------- Controlled CETPath WordCard (ONLY when allowLookup is true) ---------- */}
-      {allowLookup && wordHit && (
-        <WordCard
-          hit={{ word: wordHit.word, sentence: wordHit.sentence, rect: wordHit.rect } satisfies WordClick}
-          ctx={{ tokens: wordHit.tokens, at: wordHit.tokenIndex }}
-          anchor={() => ({ word: wordHit.rect, avoid: wordHit.rect })}
-          bounds={() => new DOMRect(0, 56, window.innerWidth, window.innerHeight - 112)}
-          source={{ paperId: `ielts:${run.paperId}`, paperTitle: run.paperTitle }}
-          trans={lookupTrans}
-          onLookedUp={() => void bumpDay({ lookups: 1 })}
-          onClose={() => setWordHit(null)}
-        />
-      )}
+      {allowLookup &&
+        wordCardHit &&
+        createPortal(
+          <WordCard
+            hit={wordCardHit}
+            ctx={wordCardCtx}
+            anchor={wordCardAnchor}
+            bounds={wordCardBounds}
+            source={wordCardSource}
+            trans={lookupTrans}
+            onLookedUp={onWordLookedUp}
+            onClose={onWordClose}
+          />,
+          document.body,
+        )}
 
       {/* ---------- Image Zoom Lightbox ---------- */}
       {zoomSrc && (

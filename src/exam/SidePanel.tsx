@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useLiveQuery } from "dexie-react-hooks";
-import { ArrowCounterClockwise, BookBookmark, CaretRight, BookmarkSimple, ChatText, Lightbulb, NotePencil, NoteBlank, Receipt, SpeakerHigh, Trash, X } from "@phosphor-icons/react";
+import { ArrowCounterClockwise, BookBookmark, CaretRight, BookmarkSimple, ChatText, Lightbulb, NotePencil, NoteBlank, PenNib, Receipt, SpeakerHigh, Trash, X } from "@phosphor-icons/react";
 import * as G from "@/grasso";
 import { db, type AttemptMode, type AttemptRow } from "@/lib/db";
 import { updateAttempt } from "@/lib/attempts";
@@ -379,6 +379,7 @@ function AnswerBox({
   focus,
   onJump,
   onFocus,
+  onGrade,
 }: {
   q: Question;
   kind: Section["kind"];
@@ -390,6 +391,7 @@ function AnswerBox({
   focus: number;
   onJump: () => void;
   onFocus: () => void;
+  onGrade?: (draft: string) => void;
 }) {
   const [text, setText] = useState(value);
   const [more, setMore] = useState(false);
@@ -446,6 +448,26 @@ function AnswerBox({
         // 随内容长高
         className={cn("gr-input gr-textarea h-auto w-full resize-none font-serif text-[14px] leading-6 [field-sizing:content]", writing ? "min-h-48" : "min-h-20")}
       />
+      {onGrade && (
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <span className="text-[12px] text-[var(--ink-500)]">
+            {text.trim().length < 10 ? "写满一句后可呼叫红笔批改" : "对照真题要求逐句批改与升格"}
+          </span>
+          <button
+            type="button"
+            disabled={text.trim().length < 10}
+            onClick={() => {
+              clearTimeout(timer.current);
+              if (text !== value) void save(text);
+              onGrade(text);
+            }}
+            className="inline-flex h-8 flex-none items-center gap-1.5 rounded-full bg-[var(--red-tint)] px-3 text-[12.5px] font-medium text-[var(--red)] ring-1 ring-[var(--danger-soft-line)] transition-opacity hover:opacity-90 disabled:opacity-40"
+          >
+            <PenNib className="size-3.5" weight="fill" />
+            AI 红笔批改
+          </button>
+        </div>
+      )}
       {submitted && (q.reference || q.explanation || q.explain) && (
         <div className="well mt-2 space-y-2 px-3.5 py-3">
           {q.reference && (
@@ -475,6 +497,7 @@ function WritePanel({
   focus,
   onJump,
   onFocus,
+  onGradeWrite,
 }: {
   paper: Paper;
   attemptKey: string;
@@ -484,6 +507,7 @@ function WritePanel({
   focus: { id: string; n: number } | null;
   onJump: (q: Question) => void;
   onFocus: (q: Question) => void;
+  onGradeWrite?: (q: Question, kind: Section["kind"], draft: string) => void;
 }) {
   const sections = paper.sections.map((s) => ({ s, qs: s.groups.flatMap((g) => g.questions).filter((q) => !q.options?.length) })).filter((x) => x.qs.length);
   const done = sections.reduce((n, x) => n + x.qs.filter((q) => texts[q.id]?.trim()).length, 0);
@@ -511,6 +535,7 @@ function WritePanel({
                   focus={focus?.id === q.id ? focus.n : 0}
                   onJump={() => onJump(q)}
                   onFocus={() => onFocus(q)}
+                  onGrade={onGradeWrite ? (draft) => onGradeWrite(q, s.kind, draft) : undefined}
                 />
               ))}
             </div>
@@ -785,6 +810,7 @@ export function Dock({
   onReport,
   onExplain,
   onWriteFocus,
+  onGradeWrite,
   mode,
   attemptKey,
   attemptInit,
@@ -825,6 +851,7 @@ export function Dock({
   onReport: () => void;
   onExplain: () => void; // 答题卡上的"看解析"：在卷子下面打开第一道错题的解析
   onWriteFocus: (q: Question) => void;
+  onGradeWrite?: (q: Question, kind: Section["kind"], draft: string) => void;
   mode: AttemptMode;
   attemptKey: string;
   attemptInit?: { mode: "exam" | "free" | "practice" | "retry" }; // 第一次写入时建记录用（带上做题方式）
@@ -969,7 +996,7 @@ export function Dock({
         />
       )}
       {shown === "explain" && <ExplainPanel paper={paper} answers={answers} elapsed={elapsed} onJump={onJump} />}
-      {shown === "write" && <WritePanel paper={paper} attemptKey={attemptKey} attemptInit={attemptInit} texts={texts} submitted={submitted} focus={focusWrite} onJump={onJump} onFocus={onWriteFocus} />}
+      {shown === "write" && <WritePanel paper={paper} attemptKey={attemptKey} attemptInit={attemptInit} texts={texts} submitted={submitted} focus={focusWrite} onJump={onJump} onFocus={onWriteFocus} onGradeWrite={onGradeWrite} />}
       {shown === "notes" && <NotesPanel marks={marks} history={history} onJumpMark={onJumpMark} onClear={onClearMarks} />}
       {shown === "vocab" && <PaperVocab paper={paper} seen={seenVocab} />}
       {shown === "syntax" && syntax && <SyntaxPanel syntax={syntax} />}

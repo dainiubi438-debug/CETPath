@@ -232,7 +232,7 @@ function Passes() {
             </Button>
           </Link>
           <Link to="/review/digest">
-            <Button disabled={!count}>单词速览</Button>
+            <Button variant="secondary">瞬猜词尺</Button>
           </Link>
         </div>
       </div>

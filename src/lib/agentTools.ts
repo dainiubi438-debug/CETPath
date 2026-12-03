@@ -35,7 +35,23 @@ export type ToolEnv = {
 };
 type Result = { label: string; result: string };
 
-/** 在线词典的释义；只有拼写建议、没有释义的不算 */
+/** 纯生成式界面展示工具：卡片本身就是最终交付结果，不需要触发第二轮模型对话刷屏，也不显示扳手调试行 */
+export const DISPLAY_ONLY_TOOLS = new Set([
+  "show_sentence_map",
+  "show_answer_map",
+  "show_logic_map",
+  "show_steps",
+  "show_cards",
+  "show_quiz",
+  "show_writing_review",
+]);
+
+/** 读取本机数据的查询类工具：执行完需要把查到的结果喂回给模型生成下一轮回答 */
+export const QUERY_TOOLS = new Set([
+  "lookup_word",
+  "list_vocab",
+  "get_weak_points",
+]);
 async function onlineEntry(w: string) {
   const e = (await lookupOnline(w))?.entry;
   return e?.t ? e : undefined;
@@ -417,8 +433,13 @@ ${(await getProfile()) || "（还没有）"}
         };
       case "show_answer_map":
         return {
-          label: "画了答案解析图",
-          result: "答案解析图已显示给学习者，正文只用一两句话点出关键",
+          label: "画了难题破题推导图",
+          result: "破题推导图已显示给学习者，正文只用一句话点出关键",
+        };
+      case "show_logic_map":
+        return {
+          label: "画了篇章行文脉络图",
+          result: "篇章行文逻辑导图已显示给学习者，正文不用重复",
         };
       case "show_steps":
         return {
@@ -438,6 +459,11 @@ ${(await getProfile()) || "（还没有）"}
           result: "卡片已显示给学习者，正文不用重复",
         };
       }
+      case "show_writing_review":
+        return {
+          label: "生成了红笔批改卡",
+          result: "红笔批改与升格卡已显示给学习者，正文不用重复",
+        };
       case "show_quiz": {
         const n = quizOf({ id: "", name, args: raw })?.questions.length ?? 0;
         return n
@@ -524,36 +550,123 @@ export function findSpan(pages: PdfWordsPage[], text: string, page?: number): { 
   return null;
 }
 
+function stemSet(w: string): Set<string> {
+  const s = new Set([w]);
+  if (w.length < 4) return s;
+  if (w.endsWith("ies") && w.length > 4) s.add(w.slice(0, -3) + "y");
+  if (w.endsWith("ied") && w.length > 4) s.add(w.slice(0, -3) + "y");
+  if (w.endsWith("ves") && w.length > 4) {
+    s.add(w.slice(0, -3) + "f");
+    s.add(w.slice(0, -3) + "fe");
+  }
+  if (w.endsWith("ing") && w.length > 5) {
+    const b = w.slice(0, -3);
+    s.add(b);
+    s.add(b + "e");
+    if (b.length >= 3 && b.at(-1) === b.at(-2)) s.add(b.slice(0, -1));
+  }
+  if (w.endsWith("ed") && w.length > 4) {
+    const b = w.slice(0, -2);
+    s.add(b);
+    s.add(w.slice(0, -1));
+    if (b.length >= 3 && b.at(-1) === b.at(-2)) s.add(b.slice(0, -1));
+  }
+  if (w.endsWith("es") && w.length > 4) s.add(w.slice(0, -2));
+  if (w.endsWith("s") && w.length > 3) s.add(w.slice(0, -1));
+  if (w.endsWith("ly") && w.length > 5) s.add(w.slice(0, -2));
+  return s;
+}
+
+function tokenMatch(paperW: string, queryW: string, fuzzy: boolean): boolean {
+  if (paperW === queryW) return true;
+  if (!fuzzy || !paperW || !queryW) return false;
+  const ps = stemSet(paperW);
+  for (const q of stemSet(queryW)) {
+    if (ps.has(q)) return true;
+  }
+  return false;
+}
+
 export function findText(
   pages: PdfWordsPage[],
   text: string,
   page?: number,
   shown?: (page: number, y: number) => boolean, // 只认卷面上显示着的地方（专项练习只显示那一部分）
+  anchor?: string, // 可选：优先在指定锚点原句内部定位（例如语法树子块、词卡原词）
 ): { page: number; a: number; b: number } | null {
   const norm = (t: string) => t.toLowerCase().replace(/[^a-z]/g, "");
-  const want = text.split(/\s+/).map(norm).filter(Boolean);
+
+  // 若包含省略号或箭头（如 "the fact → suggests" 或 "while ... narrow"），拆出首个有效英文片段优先匹配
+  const segments = text
+    .split(/\s*(?:→|->|⇌|⇄|\.{2,}|…)\s*/)
+    .map((seg) => seg.split(/\s+/).map(norm).filter(Boolean))
+    .filter((ws) => ws.length > 0);
+  const want = segments[0] ?? [];
   if (!want.length) return null;
+
+  // 1) 若给了锚点原句，优先在锚点原句所在区间内精准命中（防止常见短词跳到别页）
+  if (anchor && anchor.trim() !== text.trim()) {
+    const span = findSpan(pages, anchor, page);
+    if (span) {
+      const pw = pages[span.page - 1].w;
+      const wNorm = pw.map((x) => norm(x[0]));
+      const lo = Math.max(0, span.a - 3);
+      const hi = Math.min(wNorm.length, span.b + 4);
+      for (const fuzzy of [false, true]) {
+        for (const n of [want.length, Math.min(want.length, 4), Math.min(want.length, 2)].filter((v, idx, a) => v > 0 && a.indexOf(v) === idx)) {
+          for (let i = lo; i + n <= hi; i++) {
+            let ok = true;
+            for (let k = 0; k < n && ok; k++) ok = tokenMatch(wNorm[i + k], want[k], fuzzy);
+            if (ok && (!shown || shown(span.page, pw[i][2]))) {
+              return {
+                page: span.page,
+                a: i,
+                b: Math.min(hi - 1, i + want.length - 1),
+              };
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 2) 全卷/当前页顺序查找（先精确，再词形还原匹配如 adapt ↔ adapting、rule ↔ ruled）
   const order =
     page && pages[page - 1]
       ? [page - 1, ...pages.map((_, i) => i).filter((i) => i !== page - 1)]
       : pages.map((_, i) => i);
-  for (const n of [
+  const lengths = [
     want.length,
-    Math.min(want.length, 5),
+    Math.min(want.length, 6),
     Math.min(want.length, 3),
-  ])
-    for (const pi of order) {
-      const w = pages[pi].w.map((x) => norm(x[0]));
-      for (let i = 0; i + n <= w.length; i++) {
-        let ok = true;
-        for (let k = 0; k < n && ok; k++) ok = w[i + k] === want[k];
-        if (ok && (!shown || shown(pi + 1, pages[pi].w[i][2])))
-          return {
-            page: pi + 1,
-            a: i,
-            b: Math.min(w.length - 1, i + want.length - 1),
-          };
+  ].filter((v, idx, a) => v > 0 && a.indexOf(v) === idx);
+
+  for (const fuzzy of [false, true]) {
+    for (const n of lengths) {
+      if (fuzzy && want.length > 3 && n < Math.min(want.length, 3)) continue;
+      for (const pi of order) {
+        const w = pages[pi].w.map((x) => norm(x[0]));
+        for (let i = 0; i + n <= w.length; i++) {
+          let ok = true;
+          for (let k = 0; k < n && ok; k++) ok = tokenMatch(w[i + k], want[k], fuzzy);
+          if (ok && (!shown || shown(pi + 1, pages[pi].w[i][2]))) {
+            // 如果有多段（如 A ... B），尝试在同一句附近把尾段也囊括进来
+            let endIdx = Math.min(w.length - 1, i + want.length - 1);
+            const tailSeg = segments.length > 1 ? segments[segments.length - 1] : null;
+            if (tailSeg?.length) {
+              const maxLook = Math.min(w.length - tailSeg.length, i + 40);
+              for (let j = i + n; j <= maxLook; j++) {
+                if (tailSeg.every((tw, tk) => tokenMatch(w[j + tk], tw, fuzzy))) {
+                  endIdx = j + tailSeg.length - 1;
+                  break;
+                }
+              }
+            }
+            return { page: pi + 1, a: i, b: endIdx };
+          }
+        }
       }
     }
+  }
   return null;
 }

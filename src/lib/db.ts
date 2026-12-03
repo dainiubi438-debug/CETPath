@@ -158,8 +158,8 @@ export interface AiSyntaxRow {
 }
 
 export interface ChatRow {
-  id: string; // 句子键 + 词
-  ctx: { paper?: string; sentence: string; question?: string; word?: string; syntax?: unknown; review?: string; reviewReady?: boolean };
+  id: string; // 句子键 + 词，或场景会话 id
+  ctx: import("./agent").AgentContext;
   messages: import("./agent").ChatMsg[];
   updatedAt: number;
 }

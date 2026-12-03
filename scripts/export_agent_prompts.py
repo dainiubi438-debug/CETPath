@@ -14,6 +14,8 @@ out = {
     "cetWords": a._CET_WORDS,
     "ieltsGuides": a.IELTS_GUIDES,
     "ieltsWords": a._IELTS_WORDS,
+    "kaoyanGuides": a.KAOYAN_GUIDES,
+    "kaoyanWords": a._KAOYAN_WORDS,
     "remember": a.REMEMBER,
     "tools": a.TOOLS,
 }

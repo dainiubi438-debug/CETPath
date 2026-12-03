@@ -1,6 +1,6 @@
-"""给解析层的结构化字段补"题型 / 一句话结论 / 做题信号 / 错项陷阱"（四六级），批次文件由 AI 写，脚本校验合并。
+"""给解析层的结构化字段补"题型 / 一句话结论 / 做题信号 / 错项陷阱"（四六级、考研），批次文件由 AI 写，脚本校验合并。
 
-  status                     列出每套四六级卷子还差多少题没补
+  status                     列出每套四六级/考研卷子还差多少题没补
   merge <试卷id> <批次.json>  校验并写进 public/papers/explain/<id>.json 的 fields（kind / brief / signal / traps）
 
 批次文件：{"q46": {"kind": "细节", "brief": "选B：……", "signal": "……", "traps": {"A": "无中生有"}}, ...}
@@ -10,7 +10,7 @@ import json, sys, glob, os
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "public", "papers")
 TRAPS = {"偷换对象", "程度篡改", "无中生有", "常识绑架", "因果颠倒", "范围扩大", "张冠李戴", "正反颠倒", "原词照搬", "答非所问", "词性不符", "语义不符"}
-KINDS = {"主旨", "细节", "原因", "观点态度", "建议", "推断", "推理", "态度", "词义", "例证", "段落匹配", "词义辨析", "固定搭配", "逻辑关系", "语法", "段落排序"}
+KINDS = {"主旨", "细节", "原因", "观点态度", "建议", "推断", "推理", "态度", "词义", "例证", "段落匹配", "词义辨析", "固定搭配", "逻辑关系", "语法", "段落排序", "衔接指代", "标题匹配", "信息匹配"}
 LIM = {"brief": 48, "signal": 64}
 
 
@@ -65,7 +65,8 @@ def merge(pid, batch):
 
 def status():
     todo = 0
-    for p in sorted(glob.glob(f"{ROOT}/explain/cet[46]-*.json")):
+    files = sorted(glob.glob(f"{ROOT}/explain/cet[46]-*.json") + glob.glob(f"{ROOT}/explain/kaoyan*-*.json"))
+    for p in files:
         pid = os.path.basename(p)[:-5]
         qs = [v for v in (load(p).get("questions") or {}).values() if v.get("fields", {}).get("answer")]
         left = sum(1 for v in qs if not all(v["fields"].get(k) for k in ("kind", "brief", "signal")))

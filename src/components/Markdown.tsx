@@ -2,12 +2,13 @@ import type { ReactNode } from "react";
 import { QLink, Quote } from "@/exam/paperLink";
 
 /*
- * AI 回答的轻量 Markdown：### 小标题、- / 1. 列表、> 引用（例句）、**重点**、`英文片段`、「英文片段」。
- * 只认这几种，其余原样当文字（不解析 HTML），流式输出到一半的不完整标记也照常显示。
+ * AI 回答的轻量 Markdown：### 小标题、- / 1. 列表、> 引用（原句点击即跳回卷面）、
+ * **重点**（英文原词加粗时点击同样可定位卷面）、`英文片段`、「英文片段」、“英文片段”、第 N 题 / Q22。
  */
 function inline(text: string, key: string): ReactNode[] {
   const out: ReactNode[] = [];
-  const re = /(\*\*[^*\n]+\*\*|`[^`\n]+`|「[^」\n]+」|第\s*\d{1,3}\s*题)/g;
+  const re =
+    /(\*\*[^*\n]+\*\*|`[^`\n]+`|「[^」\n]+」|“[^”\n]{2,}”|"[A-Za-z][^"\n]{1,}"|第\s*\d{1,3}\s*题|(?<![A-Za-z0-9])Q\s*\d{1,3}(?![A-Za-z0-9]))/g;
   let last = 0;
   let m: RegExpExecArray | null;
   let i = 0;
@@ -15,37 +16,62 @@ function inline(text: string, key: string): ReactNode[] {
     if (m.index > last) out.push(text.slice(last, m.index));
     const t = m[0];
     const k = `${key}-${i++}`;
-    if (t.startsWith("第"))
+    if (t.startsWith("第") || /^Q\s*\d/i.test(t)) {
       out.push(
         <QLink key={k} n={Number(t.replace(/\D/g, ""))}>
           {t}
         </QLink>,
       );
-    else if (t.startsWith("**"))
+    } else if (t.startsWith("**")) {
+      const inner = t.slice(2, -2);
+      const isEnglishQuote =
+        /[A-Za-z]{2,}/.test(inner) && !/[\u4e00-\u9fff]/.test(inner);
       out.push(
-        <strong key={k} className="font-semibold text-[var(--ink)] [background:linear-gradient(transparent_62%,color-mix(in_oklab,var(--yellow,#f5c542)_45%,transparent)_62%)]">
-          {inline(t.slice(2, -2), k)}
+        <strong
+          key={k}
+          className="font-semibold text-[var(--ink)] [background:linear-gradient(transparent_62%,color-mix(in_oklab,var(--yellow,#f5c542)_45%,transparent)_62%)]"
+        >
+          {isEnglishQuote ? <Quote text={inner}>{inner}</Quote> : inline(inner, k)}
         </strong>,
       );
-    else if (t.startsWith("`"))
+    } else if (t.startsWith("`")) {
+      const inner = t.slice(1, -1);
       out.push(
-        <Quote key={k} text={t.slice(1, -1)} className="rounded-[5px] bg-[var(--blue-tint)] px-1 py-px font-serif text-[0.95em] text-[var(--blue)]">
-          {t.slice(1, -1)}
+        <Quote
+          key={k}
+          text={inner}
+          className="rounded-[5px] bg-[var(--blue-tint)] px-1 py-px font-serif text-[0.95em] text-[var(--blue)]"
+        >
+          {inner}
         </Quote>,
       );
-    else
+    } else if (t.startsWith("「")) {
+      const inner = t.slice(1, -1);
       out.push(
-        <Quote key={k} text={t.slice(1, -1)} className="font-serif text-[var(--blue)]">
-          「{t.slice(1, -1)}」
+        <Quote key={k} text={inner} className="font-serif text-[var(--blue)]">
+          「{inner}」
         </Quote>,
       );
+    } else {
+      const inner = t.slice(1, -1);
+      out.push(
+        <Quote key={k} text={inner} className="font-serif text-[var(--blue)]">
+          {t[0]}
+          {inner}
+          {t[t.length - 1]}
+        </Quote>,
+      );
+    }
     last = m.index + t.length;
   }
   if (last < text.length) out.push(text.slice(last));
   return out;
 }
 
-type Block = { kind: "h" | "p" | "quote"; text: string } | { kind: "ul"; items: string[] } | { kind: "ol"; items: string[] };
+type Block =
+  | { kind: "h" | "p" | "quote"; text: string }
+  | { kind: "ul"; items: string[] }
+  | { kind: "ol"; items: string[] };
 
 function blocks(src: string): Block[] {
   const out: Block[] = [];
@@ -82,20 +108,32 @@ export function Markdown({ text }: { text: string }) {
         const k = `b${i}`;
         if (b.kind === "h")
           return (
-            <h4 key={k} className="flex items-center gap-2 pt-1 text-[15px] font-semibold text-[var(--ink)] before:h-3.5 before:w-[3px] before:rounded-full before:bg-[var(--blue)]">
+            <h4 key={k} className="pt-2 text-[14.5px] font-semibold text-[var(--ink)]">
               {inline(b.text.replace(/\*\*/g, ""), k)}
             </h4>
           );
-        if (b.kind === "quote")
+        if (b.kind === "quote") {
+          const pureEn = /[A-Za-z]{4,}/.test(b.text);
           return (
-            <blockquote key={k} className="rounded-r-[8px] border-l-[3px] border-[var(--blue)] bg-[var(--paper-100)] px-3 py-2 font-serif whitespace-pre-wrap text-[var(--ink)]">
-              {inline(b.text, k)}
+            <blockquote
+              key={k}
+              className="rounded-[10px] bg-[var(--paper-100)] px-3 py-2 font-serif whitespace-pre-wrap text-[var(--ink)] ring-1 ring-[var(--line-soft)]"
+            >
+              {pureEn ? <Quote text={b.text}>{inline(b.text, k)}</Quote> : inline(b.text, k)}
             </blockquote>
           );
+        }
         if (b.kind === "ul" || b.kind === "ol") {
           const List = b.kind;
           return (
-            <List key={k} className={b.kind === "ul" ? "list-disc space-y-1 pl-5 marker:text-[var(--blue)]" : "list-decimal space-y-1 pl-5 marker:font-semibold marker:text-[var(--blue)]"}>
+            <List
+              key={k}
+              className={
+                b.kind === "ul"
+                  ? "list-disc space-y-1 pl-5 marker:text-[var(--blue)]"
+                  : "list-decimal space-y-1 pl-5 marker:font-semibold marker:text-[var(--blue)]"
+              }
+            >
               {b.items.map((it, j) => (
                 <li key={j}>{inline(it, `${k}-${j}`)}</li>
               ))}

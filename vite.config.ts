@@ -64,8 +64,8 @@ export default defineConfig({
             options: { cacheName: "indexes", networkTimeoutSeconds: 3 },
           },
           {
-            // 雅思三包分离题库（papers / keys / explain）、写作机经与口语题库：按需加载、后台静默更新
-            urlPattern: ({ url }) => /^\/ielts\/((papers|keys|explain)\/[^/]+|writing-jj(-explain)?|speaking)\.json$/.test(url.pathname),
+            // 雅思三包分离题库（papers / keys / explain / phrases）、写作机经与口语题库：按需加载、后台静默更新
+            urlPattern: ({ url }) => /^\/ielts\/((papers|keys|explain|phrases)\/[^/]+|writing-jj(-explain)?|speaking)\.json$/.test(url.pathname),
             handler: "StaleWhileRevalidate",
             options: { cacheName: "ielts-data", expiration: { maxEntries: 500 } },
           },
@@ -82,9 +82,9 @@ export default defineConfig({
             options: { cacheName: "speaking-audio", expiration: { maxEntries: 400 }, rangeRequests: true },
           },
           {
-            // 试卷数据、解析、句子译文层、卷面单词坐标（.words.json）会重新导入、润色、校正：先用缓存秒开，后台再取新的。
+            // 试卷数据、解析、句子译文层、短语语境释义层、卷面单词坐标（.words.json）会重新导入、润色、校正：先用缓存秒开，后台再取新的。
             // 单词坐标以前落在下面的 CacheFirst 规则里，2026-11-11 按图像校正过的坐标到不了老设备，所以并进这一条
-            urlPattern: ({ url }) => /^\/papers\/((explain|trans|syntax)\/[^/]+|[^/]+|pdf\/[^/]+\.words)\.json$/.test(url.pathname),
+            urlPattern: ({ url }) => /^\/papers\/((explain|trans|syntax|phrases)\/[^/]+|[^/]+|pdf\/[^/]+\.words)\.json$/.test(url.pathname),
             handler: "StaleWhileRevalidate",
             options: { cacheName: "paper-data", expiration: { maxEntries: 400 } },
           },

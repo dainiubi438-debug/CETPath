@@ -42,6 +42,8 @@ const trimTurns = (m: ChatMsg[]) =>
             ...(x.calls?.length ? { tool_calls: x.calls } : {}),
           },
     );
+export type AgentScenario = "sentence" | "vocab" | "writing" | "listening" | "speaking" | "drill";
+
 // question：AI 助教页直接提的问题（不针对某一句，sentence 为空）
 export type AgentContext = {
   /** 外刊阅读：这篇文章的来源、难度等 */
@@ -57,6 +59,10 @@ export type AgentContext = {
   paperText?: string;
   marks?: string;
   view?: string; // 学习者此刻在卷面上看哪
+  scenario?: AgentScenario; // 当前具体英语使用场景
+  writingPrompt?: string; // 写作/翻译原题要求
+  writingDraft?: string; // 学习者写的作文/译文/口语稿
+  referenceAnswer?: string; // 官方参考范文/译文
 };
 
 // 激活码：服务器设了激活码时，没激活的设备用不了 Agent（省模型额度）。输一次存在本机，每次请求带上

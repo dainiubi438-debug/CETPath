@@ -210,7 +210,11 @@ export function subtractHighlightRange(
   return out;
 }
 
-export function flashPassageQuotes(zone: HTMLElement, quotes: string[] = []): boolean {
+export function flashPassageQuotes(
+  zone: HTMLElement,
+  quotes: string[] = [],
+  anchor?: string,
+): boolean {
   const parents = new Set<Node>();
   zone.querySelectorAll("mark.cbt-src, mark.src").forEach((m) => {
     if (m.parentNode) parents.add(m.parentNode);
@@ -221,11 +225,43 @@ export function flashPassageQuotes(zone: HTMLElement, quotes: string[] = []): bo
   const flat = (s: string) => s.replace(/\s+/g, " ");
   const raw = zoneText(zone);
   const text = flat(raw);
+  const lower = text.toLowerCase();
+
+  let anchorOffset = 0;
+  if (anchor) {
+    const cleanAnchor = flat(anchor).replace(/\.\.\.|…/g, "").trim().toLowerCase();
+    const aIdx = cleanAnchor.length >= 4 ? lower.indexOf(cleanAnchor) : -1;
+    if (aIdx >= 0) anchorOffset = aIdx;
+  }
+
   let firstEl: Element | null = null;
   for (const q of quotes) {
-    const needle = flat(q).replace(/\.\.\.|…/g, "").trim();
-    const at = text.indexOf(needle);
-    if (needle.length < 8 || at < 0) continue;
+    const seg = flat(q)
+      .split(/\s*(?:→|->|⇌|⇄|\.{2,}|…)\s*/)[0]
+      ?.replace(/[\u4e00-\u9fff（）()【】]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!seg || seg.length < 2) continue;
+    const needleLower = seg.toLowerCase();
+
+    let at = -1;
+    if (needleLower.length <= 6 && /^[a-z'-]+$/i.test(needleLower)) {
+      const esc = needleLower.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(`\\b${esc}(?:s|es|ed|d|ing|ly)?\\b`, "i");
+      const sub = text.slice(anchorOffset);
+      const m1 = re.exec(sub);
+      if (m1) {
+        at = anchorOffset + m1.index;
+      } else {
+        const m2 = re.exec(text);
+        if (m2) at = m2.index;
+      }
+    } else {
+      at = lower.indexOf(needleLower, anchorOffset);
+      if (at < 0 && anchorOffset > 0) at = lower.indexOf(needleLower);
+    }
+    if (at < 0) continue;
+
     let ri = 0;
     let fi = 0;
     while (fi < at && ri < raw.length) {
@@ -235,7 +271,7 @@ export function flashPassageQuotes(zone: HTMLElement, quotes: string[] = []): bo
     }
     let re = ri;
     let k = 0;
-    while (k < needle.length && re < raw.length) {
+    while (k < seg.length && re < raw.length) {
       if (/\s/.test(raw[re])) while (/\s/.test(raw[re + 1] || "")) re++;
       re++;
       k++;

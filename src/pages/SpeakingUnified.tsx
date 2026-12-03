@@ -23,8 +23,11 @@ import { Markdown } from "@/components/Markdown";
 import { Badge, Button, Card, EmptyState, PageHeader } from "@/components/ui";
 import { WordText, WordTextProvider, type WordClick } from "@/components/WordText";
 import { WordCard } from "@/exam/WordCard";
+import { AgentQuiz } from "@/exam/AgentQuiz";
+import { AgentVisual, VISUAL_TOOLS } from "@/exam/AgentVisuals";
 import { SpeakingPage } from "@/ielts/pages/SpeakingPage";
 import { streamChat, useAgentState, type ChatMsg } from "@/lib/agent";
+import { quizOf, runTool } from "@/lib/agentTools";
 import { bumpDay } from "@/lib/db";
 import { isIeltsExam, type ExamId } from "@/lib/papers";
 import { useSettings } from "@/lib/settings";
@@ -382,14 +385,7 @@ function TargetSpeakingPractice({
       ? { role: "user", content: userReply }
       : {
           role: "user",
-          content: `请以「${targetName}（${item.partLabel}）」考官身份严格点评我的英文作答，按以下 4 点输出（中文讲解，英文保留原文）：
-1. 预估分档与整体表现（流利度 / 切题度 / 词汇语法）
-2. 最关键的 2–3 处语法或搭配纠错
-3. 高分地道改写版（保留原意，升级考场自然表达）
-4. 给 1 个考官追问问题（英文），方便我继续练习。
-
-【题目】${item.promptEn}
-【我的作答】${answerText}`,
+          content: `请以「${targetName}（${item.partLabel}）」考官身份，调用 show_writing_review（kind: "speaking"）对我的口语作答进行预估分档、逐句纠错与高分地道改写，并在文字回答最后给出 1 个英文考官追问问题供我继续对练。`,
         };
 
     const nextHistory = userReply ? [...chatMsgs, promptMsg] : [promptMsg];
@@ -406,14 +402,33 @@ function TargetSpeakingPractice({
         nextHistory,
         {
           paper: `${targetName} · ${item.title}`,
-          sentence: item.promptEn,
+          sentence: "",
+          scenario: "speaking",
+          writingPrompt: item.promptEn,
+          writingDraft: answerText,
+          referenceAnswer: item.sampleEn,
           question: `${item.partLabel}：${item.title}`,
         },
         (partial) => setChatMsgs([...nextHistory, { role: "assistant", content: partial }]),
         ctrl.signal,
+        true,
       );
-      if (!userReply && res?.text) {
-        patchSpeakingStat(item.id, { feedback: res.text, draft: answerText });
+      const assistantMsg: ChatMsg = {
+        role: "assistant",
+        content: res.text,
+        ...(res.calls.length ? { calls: res.calls } : {}),
+      };
+      const toolMsgs: ChatMsg[] = [];
+      for (const c of res.calls) {
+        const r = await runTool(c.name, c.args, {});
+        toolMsgs.push({ role: "tool", callId: c.id, label: r.label, content: r.result });
+      }
+      setChatMsgs([...nextHistory, assistantMsg, ...toolMsgs]);
+      if (!userReply && (res.text || res.calls.length)) {
+        patchSpeakingStat(item.id, {
+          feedback: res.text || "已生成口语红笔批改卡",
+          draft: answerText,
+        });
       }
     } catch (e) {
       if ((e as { name?: string })?.name !== "AbortError") {
@@ -644,19 +659,42 @@ function TargetSpeakingPractice({
               {aiErr && <p className="text-[13px] text-[var(--red)]">{aiErr}</p>}
               {chatMsgs.length > 0 && (
                 <div className="space-y-3 rounded-[10px] border border-[var(--line-soft)] bg-[var(--paper-50)] p-4 text-[14px]">
-                  {chatMsgs.map((m, i) =>
-                    i === 0 && m.role === "user" ? null : (
-                      <div
-                        key={i}
-                        className={cn(
-                          "rounded-[9px] px-3 py-2",
-                          m.role === "user" ? "ml-auto max-w-[88%] bg-[var(--blue)] text-white" : "bg-white text-[var(--ink)] shadow-xs",
+                  {chatMsgs.map((m, i) => {
+                    if ((i === 0 && m.role === "user") || m.role === "tool") return null;
+                    if (m.role === "user") {
+                      return (
+                        <div
+                          key={i}
+                          className="ml-auto w-fit max-w-[88%] rounded-[14px] rounded-br-[4px] bg-[var(--blue-tint)] px-3.5 py-2 text-[14px] text-[var(--ink)]"
+                        >
+                          {m.content}
+                        </div>
+                      );
+                    }
+                    const hasCards = Boolean(
+                      m.calls?.some((c) => VISUAL_TOOLS.has(c.name) || c.name === "show_quiz"),
+                    );
+                    return (
+                      <div key={i} className="space-y-2">
+                        {m.calls?.map((c) => {
+                          const quiz = c.name === "show_quiz" ? quizOf(c) : null;
+                          if (quiz) return <AgentQuiz key={c.id} quiz={quiz} />;
+                          return VISUAL_TOOLS.has(c.name) ? (
+                            <AgentVisual
+                              key={c.id}
+                              call={c}
+                              paper={{ id: `speaking:${item.id}`, title: `${targetName} · ${item.title}` }}
+                            />
+                          ) : null;
+                        })}
+                        {(m.content || !hasCards) && (
+                          <div className="rounded-[10px] bg-white px-3.5 py-2.5 text-[var(--ink)] ring-1 ring-[var(--line-soft)]">
+                            <Markdown text={m.content || "考官正在打分并生成口语精修卡…"} />
+                          </div>
                         )}
-                      >
-                        {m.role === "assistant" ? <Markdown text={m.content || "考官正在打分并撰写改写建议…"} /> : m.content}
                       </div>
-                    ),
-                  )}
+                    );
+                  })}
                   {!aiBusy && (
                     <div className="flex items-center gap-2 pt-1">
                       <input
