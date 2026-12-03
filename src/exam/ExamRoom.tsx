@@ -1340,7 +1340,7 @@ export function ExamRoom({
   // 笔尖落在上面再划开，当成在写字，从落笔的地方转给这一页的笔记层；笔正在写或刚写完时，手掌碰到它们也不算
   useEffect(() => {
     let swallowUntil = 0;
-    let held: { down: PointerEvent; btn: HTMLElement } | null = null;
+    let held: { down: PointerEvent; btn: HTMLElement; hit: HTMLElement } | null = null;
     const onDown = (e: PointerEvent) => {
       if (e.pointerType === "pen") gesture.penDown = true;
       const btn = (e.target as Element | null)?.closest?.<HTMLElement>("[data-pen-through]");
@@ -1351,7 +1351,8 @@ export function ExamRoom({
       e.preventDefault();
       e.stopPropagation();
       swallowUntil = Date.now() + 800;
-      if (pen) held = { down: e, btn };
+      // 点一下按的是笔尖下面那个按钮（播放键外面包着一层带 data-pen-through 的 div）
+      if (pen && e.button === 0) held = { down: e, btn, hit: (e.target as Element).closest<HTMLElement>("button") ?? btn };
     };
     const onMove = (e: PointerEvent) => {
       if (!held || held.down.pointerId !== e.pointerId) return;
@@ -1373,11 +1374,11 @@ export function ExamRoom({
       gesture.penDown = false;
       gesture.penAt = Date.now();
       if (held?.down.pointerId !== e.pointerId) return;
-      const { btn } = held;
+      const { hit } = held;
       held = null;
       if (e.type !== "pointerup") return;
       swallowUntil = 0;
-      btn.click();
+      hit.click();
       swallowUntil = Date.now() + 800; // 浏览器随后补发的那次 click 不再按第二下
     };
     const onClick = (e: MouseEvent) => {
