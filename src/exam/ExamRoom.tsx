@@ -185,6 +185,7 @@ const MIN_WIDTH = 760; // 平板竖屏 768 起
 const PALM_MS = 500; // 抬笔后这么久内手指轻点不算（多半是手掌）
 const PALM_SIZE = 44; // 接触面比这大（CSS 像素）的是手掌
 const INK_TOOLS = new Set<Tool>(["pen", "highlight", "underline", "eraser"]);
+const PEN_TAP_PX = 6; // 笔尖落在按钮上，挪动不到这么远就抬起，算点按钮
 const HINT_KEY = "yz.examHintSeen"; // 底部"怎么选答案、查词"的提示只在第一次做题时出
 const DOCK_KEY = "yz.dockTab"; // 停靠区上次开的标签（只是记住个习惯，存在浏览器里，取不到就算了）
 const DOCK_TABS: DockTab[] = ["sheet", "listen", "explain", "write", "notes", "vocab", "syntax", "ask"];
@@ -1329,13 +1330,14 @@ export function ExamRoom({
     };
   }, [stage]);
 
-  // 卷面上的按钮（题号圈、作答圈、播放键）：用笔、高亮、下划线、橡皮时，笔尖落在上面当成在写字，转给这一页的笔记层；
-  // 笔正在写或刚写完时，手掌碰到它们也不算
+  // 卷面上的按钮（题号圈、作答圈、播放键）：用笔、高亮、下划线、橡皮时，笔尖点一下照常按按钮；
+  // 笔尖落在上面再划开，当成在写字，从落笔的地方转给这一页的笔记层；笔正在写或刚写完时，手掌碰到它们也不算
   useEffect(() => {
     let swallowUntil = 0;
+    let held: { down: PointerEvent; btn: HTMLElement } | null = null;
     const onDown = (e: PointerEvent) => {
       if (e.pointerType === "pen") gesture.penDown = true;
-      const btn = (e.target as Element | null)?.closest?.("[data-pen-through]");
+      const btn = (e.target as Element | null)?.closest?.<HTMLElement>("[data-pen-through]");
       if (!btn) return;
       const pen = e.pointerType === "pen" && INK_TOOLS.has(toolRef.current);
       const palm = e.pointerType === "touch" && (gesture.penDown || Date.now() - gesture.penAt < PALM_MS || Math.max(e.width, e.height) > PALM_SIZE);
@@ -1343,20 +1345,34 @@ export function ExamRoom({
       e.preventDefault();
       e.stopPropagation();
       swallowUntil = Date.now() + 800;
-      if (!pen) return;
+      if (pen) held = { down: e, btn };
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!held || held.down.pointerId !== e.pointerId) return;
+      const { down, btn } = held;
+      if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < PEN_TAP_PX) return;
+      held = null;
       const surface = btn.closest("[id^=pdf-page-]")?.querySelector<HTMLElement>("[data-ink-surface]");
       if (!surface) return;
-      surface.dispatchEvent(new PointerEvent("pointerdown", e));
+      surface.dispatchEvent(new PointerEvent("pointerdown", down));
       try {
         surface.setPointerCapture(e.pointerId);
       } catch {
         // 指针已经抬起
       }
+      surface.dispatchEvent(new PointerEvent("pointermove", e));
     };
     const onUp = (e: PointerEvent) => {
       if (e.pointerType !== "pen") return;
       gesture.penDown = false;
       gesture.penAt = Date.now();
+      if (held?.down.pointerId !== e.pointerId) return;
+      const { btn } = held;
+      held = null;
+      if (e.type !== "pointerup") return;
+      swallowUntil = 0;
+      btn.click();
+      swallowUntil = Date.now() + 800; // 浏览器随后补发的那次 click 不再按第二下
     };
     const onClick = (e: MouseEvent) => {
       if (Date.now() > swallowUntil || !(e.target as Element | null)?.closest?.("[data-pen-through]")) return;
@@ -1364,11 +1380,13 @@ export function ExamRoom({
       e.stopPropagation();
     };
     addEventListener("pointerdown", onDown, true);
+    addEventListener("pointermove", onMove, true);
     addEventListener("pointerup", onUp, true);
     addEventListener("pointercancel", onUp, true);
     addEventListener("click", onClick, true);
     return () => {
       removeEventListener("pointerdown", onDown, true);
+      removeEventListener("pointermove", onMove, true);
       removeEventListener("pointerup", onUp, true);
       removeEventListener("pointercancel", onUp, true);
       removeEventListener("click", onClick, true);
