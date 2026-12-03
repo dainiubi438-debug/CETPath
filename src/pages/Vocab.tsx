@@ -257,7 +257,7 @@ export function VocabPage() {
                         {timeAgo(it.addedAt)}
                       </span>
                     </div>
-                    <CaretDown className={cn("no-print size-4 shrink-0 text-[var(--ink-500)] transition", expanded && "rotate-180")} />
+                    <CaretDown className={cn("no-print size-4 shrink-0 text-[var(--ink-500)] transition", expanded && "rotate-180")} weight="bold" />
                   </button>
                   <Button size="icon" variant="ghost" className="no-print" onClick={() => speak(it.word)} aria-label="发音">
                     <SpeakerHigh className="size-[18px]" />

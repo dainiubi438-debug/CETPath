@@ -124,10 +124,10 @@ export function FindBar({ query, count, index, onQuery, onStep, onClose, focusKe
         {status}
       </span>
       <button type="button" className="gr-iconbtn size-8" onClick={() => onStep(-1)} disabled={!count} aria-label="上一个" title="上一个（Shift Enter）">
-        <CaretUp className="size-4" />
+        <CaretUp className="size-4" weight="bold" />
       </button>
       <button type="button" className="gr-iconbtn size-8" onClick={() => onStep(1)} disabled={!count} aria-label="下一个" title="下一个（Enter）">
-        <CaretDown className="size-4" />
+        <CaretDown className="size-4" weight="bold" />
       </button>
       <button type="button" className="gr-iconbtn size-8" onClick={onClose} aria-label="关闭查找" title="关闭（Esc）">
         <X className="size-4" />

@@ -230,14 +230,14 @@ button:disabled {
   animation: pop-in 160ms var(--ease-out);
 }
 
-/* 展开收起：高度带一点回弹（阻尼） */
+/* 展开收起：指数平滑减速 */
 .fold {
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
   transition:
-    grid-template-rows 0.55s cubic-bezier(0.3, 1.2, 0.45, 1),
-    opacity 0.3s var(--ease-out);
+    grid-template-rows 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.24s var(--ease-out);
 }
 .fold[data-open="true"] {
   grid-template-rows: 1fr;

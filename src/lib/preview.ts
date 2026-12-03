@@ -575,25 +575,45 @@ function demoPayload(data: Ctx): { text: string; calls: { id: string; name: stri
               : synParts?.length
                 ? synParts
                 : (() => {
-                    // 按逗号/连词把任意卷面长句切成可单独点击定位卷面的主干+从句树演示
+                    const hasPaper = Boolean(ctx.paperId || ctx.paperText);
+                    // 按逗号/连词把任意长句切成主干+从句树演示（在卷面内支持点击定位卷面）
                     const chunks = demoSent
                       .split(/(?<=,)\s+|\s+—\s*/)
                       .map((x) => x.trim())
                       .filter((x) => /[A-Za-z]{2,}/.test(x));
                     if (chunks.length >= 2) {
                       const [first, ...rest] = chunks;
+                      const cleanFirst = first.replace(/[,.;:!?—-]+$/g, "");
                       return [
-                        { text: first, role: "subject", label: "主干核心块（点此定位卷面）", level: 0 },
+                        {
+                          text: cleanFirst,
+                          role: "subject",
+                          label: hasPaper ? "主干核心块（点此定位卷面）" : "主句核心块",
+                          level: 0,
+                        },
                         ...rest.map((c, idx) => ({
                           text: c,
                           role: idx % 2 === 0 ? "clause" : "modifier",
-                          label: idx % 2 === 0 ? "从句/分句（点此定位卷面）" : "修饰语块（点此定位卷面）",
+                          label: hasPaper
+                            ? idx % 2 === 0
+                              ? "从句/分句（点此定位卷面）"
+                              : "修饰语块（点此定位卷面）"
+                            : idx % 2 === 0
+                              ? "伴随/结果分句"
+                              : "修饰语块",
                           level: 1,
-                          modifies: first.split(/\s+/).slice(-2).join(" "),
+                          modifies: cleanFirst.split(/\s+/).slice(-2).join(" "),
                         })),
                       ];
                     }
-                    return [{ text: demoSent, role: "subject", label: "卷面原句（点此定位卷面）", level: 0 }];
+                    return [
+                      {
+                        text: demoSent,
+                        role: "subject",
+                        label: hasPaper ? "卷面原句（点此定位卷面）" : "核心原句",
+                        level: 0,
+                      },
+                    ];
                   })(),
           points:
             preSyn?.points?.length
@@ -603,7 +623,9 @@ function demoPayload(data: Ctx): { text: string; calls: { id: string; name: stri
                     "抓主干技巧：遇到 the fact that... + 双破折号，先一路跳到破折号后的谓语 suggests",
                     "单复数印证：suggests 带 -s，直接印证主语是单数 the fact 而非复数 practices 或 markets",
                   ]
-                : ["点击上方任意色块或「定位」按钮，试卷会自动滚到对应原词原句并高亮闪烁"],
+                : ctx.paperId || ctx.paperText
+                  ? ["点击上方任意色块或「定位」按钮，试卷会自动滚到对应原词原句并高亮闪烁"]
+                  : ["先读通上方宝石蓝主句骨架，再顺着贝塞尔树枝看后接分句如何补充结果或条件"],
           translation:
             preSyn?.zh ||
             (demoSent.startsWith("Yet the fact")

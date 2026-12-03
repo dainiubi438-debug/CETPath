@@ -460,7 +460,7 @@ export function ListeningDrillPage() {
                           </p>
                         </div>
                         <Button variant="primary" onClick={() => openSeg(recentItem.paperId, recentItem.segId)}>
-                          继续 <CaretRight className="size-4" />
+                          继续 <CaretRight className="size-4" weight="bold" />
                         </Button>
                       </Card>
                     )}
@@ -724,7 +724,7 @@ export function ListeningDrillPage() {
                   onClick={backToCatalog}
                   className="inline-flex items-center gap-1 text-[14px] font-medium text-[var(--ink-500)] hover:text-[var(--ink)]"
                 >
-                  <CaretLeft className="size-4" /> 返回选篇目录
+                  <CaretLeft className="size-4" weight="bold" /> 返回选篇目录
                 </button>
                 <EmptyState title="加载听力原文失败" desc={packErr} />
               </div>
@@ -737,7 +737,7 @@ export function ListeningDrillPage() {
                   onClick={backToCatalog}
                   className="inline-flex items-center gap-1 text-[14px] font-medium text-[var(--ink-500)] hover:text-[var(--ink)]"
                 >
-                  <CaretLeft className="size-4" /> 返回选篇目录
+                  <CaretLeft className="size-4" weight="bold" /> 返回选篇目录
                 </button>
                 <EmptyState title="该套真题暂无可切分听力片段" desc="请返回选篇目录挑选另一套真题。" />
               </div>
@@ -1214,7 +1214,7 @@ function SingleLineWorkbench({
           onClick={onBack}
           className="inline-flex items-center gap-1 text-[14px] font-medium text-[var(--ink-500)] hover:text-[var(--ink)]"
         >
-          <CaretLeft className="size-4" /> 返回选篇目录
+          <CaretLeft className="size-4" weight="bold" /> 返回选篇目录
         </button>
         <EmptyState title="该片段暂无逐句时间轴" desc="请切换同卷其他片段试试。" />
       </div>
@@ -1233,7 +1233,7 @@ function SingleLineWorkbench({
             onClick={onBack}
             className="inline-flex h-9 items-center gap-1 rounded-[9px] border border-[var(--line)] bg-white px-3 text-[13px] font-medium text-[var(--ink-700)] hover:bg-[var(--paper-50)] hover:text-[var(--ink)]"
           >
-            <CaretLeft className="size-3.5" /> 返回选篇
+            <CaretLeft className="size-3.5" weight="bold" /> 返回选篇
           </button>
 
           <div className="min-w-0 text-[14px] font-semibold text-[var(--ink)]">
@@ -1662,7 +1662,7 @@ function SingleLineWorkbench({
               <div className="ml-auto flex items-center gap-2">
                 <LevelBars level={rec.level} active={rec.recording} />
                 <Button size="sm" variant="secondary" disabled={safePos === 0} onClick={() => goLine(safePos - 1)}>
-                  <CaretLeft className="size-3.5" /> 上一句
+                  <CaretLeft className="size-3.5" weight="bold" /> 上一句
                 </Button>
                 <Button
                   size="sm"
@@ -1670,7 +1670,7 @@ function SingleLineWorkbench({
                   disabled={safePos >= lines.length - 1}
                   onClick={() => goLine(safePos + 1)}
                 >
-                  下一句 <CaretRight className="size-3.5" />
+                  下一句 <CaretRight className="size-3.5" weight="bold" />
                 </Button>
               </div>
             </div>

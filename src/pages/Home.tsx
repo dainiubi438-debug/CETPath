@@ -147,18 +147,20 @@ function WeekCard({ days, className }: { days: DayRow[]; className?: string }) {
   return (
     <div className={cn("card flex flex-col p-6", className)}>
       <Head title={streak ? `本周 · 连续 ${streak} 天` : "本周"} />
-      {/* 数字紧跟标题：和旁边"今天"一起拉高时，空白留在下面，不在中间 */}
-      <dl className="mt-5 grid grid-cols-4 gap-3">
+      <dl className="mt-2 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         {metrics.map(([label, value, unit]) => (
-          <div key={label} className="min-w-0">
+          <div key={label} className="min-w-0 rounded-[10px] bg-[var(--paper-50)] px-3 py-2.5 ring-1 ring-[var(--line-soft)]">
             <dt className="t-label whitespace-nowrap">{label}</dt>
-            <dd className="num mt-1 text-[26px] leading-8">
+            <dd className="num mt-1 text-[24px] leading-7 text-[var(--ink)]">
               {value}
-              <span className="text-[14px]">{unit}</span>
+              <span className="ml-0.5 text-[13px] text-[var(--ink-500)]">{unit}</span>
             </dd>
           </div>
         ))}
       </dl>
+      <p className="mt-auto pt-3 text-[12.5px] text-[var(--ink-500)]">
+        {q > 0 || sum("reviews") > 0 ? "保持节奏，错题与生词当天清零效果最好。" : "每天完成做题或背词即可自动累计打卡。"}
+      </p>
     </div>
   );
 }

@@ -243,16 +243,22 @@ export function StatsPage() {
       )}
 
       <Panel title="近 30 天" desc="每天做的客观题和复习的单词">
-        <G.AreaChart
-          data={month.map((d) => ({ label: d.label, 做题: d.questions, 背词: d.reviews }))}
-          series={[
-            { key: "做题", label: "做题" },
-            { key: "背词", label: "背词" },
-          ]}
-          height={220}
-          ariaLabel="近 30 天学习量"
-          xLabel="日期"
-        />
+        {month.some((d) => d.questions > 0 || d.reviews > 0) ? (
+          <G.AreaChart
+            data={month.map((d) => ({ label: d.label, 做题: d.questions, 背词: d.reviews }))}
+            series={[
+              { key: "做题", label: "做题" },
+              { key: "背词", label: "背词" },
+            ]}
+            height={220}
+            ariaLabel="近 30 天学习量"
+            xLabel="日期"
+          />
+        ) : (
+          <p className="well px-4 py-10 text-center text-[14px] text-[var(--ink-500)]">
+            开始做题或背单词后，这里会画出近 30 天每天的刷题与复习量曲线。
+          </p>
+        )}
       </Panel>
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-3">

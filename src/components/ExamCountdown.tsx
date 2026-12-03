@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CalendarBlank, PencilSimple } from "@phosphor-icons/react";
+import { PencilSimple } from "@phosphor-icons/react";
 import type { ExamId } from "@/lib/papers";
 import { setSetting, useSettings } from "@/lib/settings";
 import { getTargetMeta } from "@/lib/targetExam";
@@ -66,16 +66,13 @@ export function ExamCountdown({
           {!target && <span className="text-[var(--ink-500)]">· 设个考试日期开启倒计时</span>}
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <label className="flex h-9 min-w-0 items-center gap-2 rounded-[9px] border border-[var(--line)] bg-white px-3 text-[13.5px]">
-            <CalendarBlank className="size-4 text-[var(--ink-500)]" />
-            <input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="bg-transparent outline-none"
-              aria-label="考试日期"
-            />
-          </label>
+          <input
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            className="h-9 rounded-[9px] border border-[var(--line)] bg-[var(--paper-50)] px-3 text-[13.5px] text-[var(--ink)] outline-none transition-colors hover:bg-white focus:border-[var(--blue)] focus:bg-white"
+            aria-label="考试日期"
+          />
           <Button variant="primary" size="sm" onClick={() => void save()} disabled={!date}>
             {target ? "保存日期" : "开始倒计时"}
           </Button>

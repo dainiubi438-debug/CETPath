@@ -260,7 +260,7 @@ function SentenceMethodItem({ m, aiOn }: { m: MethodRow; aiOn: boolean | null })
                   aria-expanded={detailsOpen}
                   className="inline-flex h-8 items-center gap-1 rounded-[8px] px-2 text-[13px] font-medium text-[var(--ink-700)] transition-colors hover:bg-[var(--paper-50)] hover:text-[var(--ink)]"
                 >
-                  <CaretDown className={cn("size-3.5 transition-transform duration-150", detailsOpen && "rotate-180")} />
+                  <CaretDown className={cn("size-3.5 transition-transform duration-150", detailsOpen && "rotate-180")} weight="bold" />
                   {detailsOpen ? "收起结构拆解" : "展开结构拆解（主干 · 修饰成分 · 怎么拆）"}
                 </button>
               ) : (

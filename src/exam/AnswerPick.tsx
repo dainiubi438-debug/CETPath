@@ -96,9 +96,9 @@ export function SaveAnswer({ text, paper }: { text: string; paper?: Paper }) {
       onClick={async () => {
         await addMethod({ text, from: "agent", source: paper ? { paperId: paper.id, paperTitle: paper.title } : undefined });
       }}
-      className="inline-flex items-center gap-1 text-[12px] text-[var(--ink-500)] hover:text-[var(--blue)] disabled:text-[var(--blue)]"
+      className="inline-flex h-7 items-center gap-1 rounded-[7px] px-2 text-[12px] font-medium text-[var(--ink-500)] transition-colors hover:bg-[var(--paper-100)] hover:text-[var(--blue)] disabled:text-[var(--blue)]"
     >
-      {saved ? <Check className="size-3" weight="bold" /> : <Lightbulb className="size-3" />}
+      {saved ? <Check className="size-3.5" weight="bold" /> : <Lightbulb className="size-3.5" />}
       {saved ? "已收进思路库" : "收进思路库"}
     </button>
   );

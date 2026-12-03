@@ -176,8 +176,8 @@ function MemoryCard({ cards }: { cards: CardRow[] }) {
   start.setHours(24, 0, 0, 0);
   const tomorrow = learned.filter((c) => c.due >= start.getTime() && c.due < start.getTime() + 86_400_000).length;
   return (
-    <div className="card p-5 lg:p-6">
-      <h2 className="t-h2">记忆</h2>
+    <div className="card self-start p-5 lg:p-6">
+      <h2 className="t-h2">记忆分布</h2>
       {learned.length ? (
         <>
           <div className="mt-3 flex items-end gap-6">
@@ -211,7 +211,24 @@ function MemoryCard({ cards }: { cards: CardRow[] }) {
           </p>
         </>
       ) : (
-        <p className="well mt-4 py-8 text-center text-[13px] text-[var(--ink-500)]">开始背词后，这里显示记得多牢</p>
+        <div className="mt-4 space-y-4">
+          <div className="flex h-2.5 gap-1 overflow-hidden rounded-full bg-[var(--paper-100)] p-0.5">
+            {levels.map(({ lv }) => (
+              <span key={lv} className="h-full flex-1 rounded-full bg-[var(--paper-200)]" />
+            ))}
+          </div>
+          <ul className="grid grid-cols-5 text-center">
+            {levels.map(({ lv }) => (
+              <li key={lv} title={LEVELS[lv].hint}>
+                <div className="num text-[14px] text-[var(--ink-300)]">0</div>
+                <div className="text-[11.5px] text-[var(--ink-500)]">{LEVELS[lv].label}</div>
+              </li>
+            ))}
+          </ul>
+          <p className="rounded-[10px] bg-[var(--paper-50)] px-3 py-2.5 text-[12.5px] leading-[1.6] text-[var(--ink-500)] ring-1 ring-[var(--line-soft)]">
+            开始背词后，FSRS 会按你的回忆反应自动计算每颗词的留存率与最佳复习时间。
+          </p>
+        </div>
       )}
     </div>
   );
@@ -247,7 +264,7 @@ function Passes() {
             </Button>
           </Link>
           <Link to="/review/digest">
-            <Button variant="secondary">瞬猜词尺</Button>
+            <Button variant="secondary">词表自检</Button>
           </Link>
         </div>
       </div>

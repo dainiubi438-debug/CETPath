@@ -131,7 +131,7 @@ function AnswerSheet({
                 aria-expanded={isOpen(s.id)}
                 className="-mx-1 flex w-[calc(100%+8px)] items-center gap-2 rounded-[8px] px-1 py-1.5 text-left text-[14px] font-semibold text-[var(--ink)] hover:bg-[var(--fill-quiet)]"
               >
-                <CaretRight className={cn("size-3.5 flex-none text-[var(--ink-500)] transition-transform", isOpen(s.id) && "rotate-90")} />
+                <CaretRight className={cn("size-3.5 flex-none text-[var(--ink-500)] transition-transform", isOpen(s.id) && "rotate-90")} weight="bold" />
                 <span className="truncate">
                   {kindName(s.kind, paper.exam)}
                   {twin && s.subtitle && <span className="ml-2 font-normal text-[var(--ink-500)]">{s.subtitle}</span>}

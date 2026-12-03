@@ -143,7 +143,10 @@ export function PracticePage() {
                     aria-pressed={active}
                     onClick={() => chooseKind(k)}
                     onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && chooseKind(k)}
-                    className={cn("card card-press relative flex items-center gap-4 overflow-hidden p-6", active && "card-raised before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-[var(--blue)]")}
+                    className={cn(
+                      "card card-press relative flex items-center gap-4 overflow-hidden p-5 sm:p-6",
+                      active && "shadow-[inset_0_0_0_2px_var(--blue),var(--elev-2)]",
+                    )}
                   >
                     <PixelIcon name={KIND_PIXELS[k]} size={36} />
                     <div className="min-w-0 flex-1">

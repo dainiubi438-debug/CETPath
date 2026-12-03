@@ -64,7 +64,7 @@ function Item({ to, label, short, icon, end, badge, red, match, collapsed }: Nav
           "relative flex items-center rounded-[10px] font-medium transition-[background-color,color,box-shadow] duration-150",
           collapsed ? "flex-col justify-center gap-1 py-2" : "h-10 gap-3 px-3",
           isActive
-            ? "bg-white text-[var(--ink)] shadow-[var(--elev-1)] before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[3px] before:rounded-r-full before:bg-[var(--blue)]"
+            ? "bg-white text-[var(--ink)] shadow-[var(--elev-1)] before:absolute before:top-2.5 before:bottom-2.5 before:left-1 before:w-[3px] before:rounded-full before:bg-[var(--blue)]"
             : "text-[var(--ink-700)] hover:bg-white/70 hover:text-[var(--ink)]",
         );
       }}
@@ -258,14 +258,14 @@ export function Layout() {
               title="GitHub 开源仓库 CETPath"
               className={cn("flex min-h-9 items-center rounded-[10px] text-[13px] text-[var(--ink-500)] transition-colors hover:bg-white/70 hover:text-[var(--ink)]", collapsed ? "flex-col justify-center gap-1 py-1.5" : "gap-3 px-3 py-1.5")}
             >
-              <GithubLogo className="size-[18px]" weight="fill" />
+              <GithubLogo className="size-[18px]" weight="duotone" />
               {collapsed ? <span className="text-[11px] leading-none">GitHub</span> : "GitHub 开源"}
             </a>
           </nav>
           <button
             type="button"
             onClick={() => setCollapsed(!collapsed)}
-            className={cn("flex min-h-9 items-center gap-3 rounded-[10px] border-t border-[var(--line-soft)] py-2 text-[13px] text-[var(--ink-500)] transition-colors hover:text-[var(--ink)]", collapsed ? "justify-center" : "px-3")}
+            className={cn("flex min-h-9 items-center gap-3 rounded-[10px] py-1.5 text-[13px] text-[var(--ink-500)] transition-colors hover:bg-white/70 hover:text-[var(--ink)]", collapsed ? "justify-center" : "px-3")}
             aria-label={collapsed ? "展开侧边栏" : "收起侧边栏"}
             title={collapsed ? "展开侧边栏" : "收起侧边栏"}
           >

@@ -68,6 +68,7 @@ function TargetSpeakingView({ targetExam }: { targetExam: ExamId }) {
   const meta = getTargetMeta(targetExam);
 
   const [favOnly, setFavOnly] = useState(false);
+  const [partFilter, setPartFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [hit, setHit] = useState<WordClick | null>(null);
   const onWord = useCallback((h: WordClick) => {
@@ -89,6 +90,7 @@ function TargetSpeakingView({ targetExam }: { targetExam: ExamId }) {
     if (prevTargetRef.current !== targetExam) {
       prevTargetRef.current = targetExam;
       setHit(null);
+      setPartFilter("all");
       if (topicId) navigate("/speaking", { replace: true });
       return;
     }
@@ -97,10 +99,17 @@ function TargetSpeakingView({ targetExam }: { targetExam: ExamId }) {
     }
   }, [targetExam, topicId, activeItem, navigate]);
 
+  const partGroups = useMemo(() => {
+    const seen = new Set<string>();
+    for (const it of items) seen.add(it.partLabel);
+    return [...seen];
+  }, [items]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return items.filter((it) => {
       if (favOnly && !progress.speaking[it.id]?.fav) return false;
+      if (partFilter !== "all" && it.partLabel !== partFilter) return false;
       if (!q) return true;
       return (
         it.title.toLowerCase().includes(q) ||
@@ -108,7 +117,7 @@ function TargetSpeakingView({ targetExam }: { targetExam: ExamId }) {
         it.promptZh.toLowerCase().includes(q)
       );
     });
-  }, [items, favOnly, query, progress.speaking]);
+  }, [items, favOnly, partFilter, query, progress.speaking]);
 
   const wordCtx = useMemo(() => {
     if (!hit) return null;
@@ -144,22 +153,45 @@ function TargetSpeakingView({ targetExam }: { targetExam: ExamId }) {
             desc={`当前目标：${meta.name} · 覆盖必考问答、短文朗读与主题陈述，录完可请 AI 考官点评并升级高分表达。`}
           />
 
-          <div className="mb-6 flex flex-wrap items-center gap-3">
+          <div className="mb-6 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setPartFilter("all");
+                setFavOnly(false);
+              }}
+              className={cn("pill", partFilter === "all" && !favOnly && "pill-on")}
+            >
+              全部 <span className="num">{items.length}</span>
+            </button>
+            {partGroups.map((pg) => (
+              <button
+                key={pg}
+                type="button"
+                onClick={() => {
+                  setPartFilter(pg);
+                  setFavOnly(false);
+                }}
+                className={cn("pill", partFilter === pg && !favOnly && "pill-on")}
+              >
+                {pg.replace(/^Task\s*\d+\s*·\s*/i, "")}
+              </button>
+            ))}
             <button
               type="button"
               onClick={() => setFavOnly((v) => !v)}
               className={cn("pill", favOnly && "pill-on")}
             >
-              只看收藏
+              ★ 收藏
             </button>
-            <div className="ml-auto flex h-10 w-full items-center gap-2 rounded-[9px] border border-[var(--line)] bg-white px-3 sm:w-64">
+            <div className="ml-auto flex h-9 w-full items-center gap-2 rounded-full border border-[var(--line)] bg-white px-3.5 transition-colors focus-within:border-[var(--blue)] sm:w-64">
               <MagnifyingGlass className="size-4 text-[var(--ink-500)]" />
               <input
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="搜索口语话题或英文…"
-                className="w-full bg-transparent text-[14px] outline-none"
+                className="w-full bg-transparent text-[13.5px] outline-none"
               />
             </div>
           </div>
@@ -194,7 +226,7 @@ function TargetSpeakingView({ targetExam }: { targetExam: ExamId }) {
                           已练 <span className="num">{st.count}</span> 次
                         </Badge>
                       )}
-                      <CaretRight className="size-4 text-[var(--ink-400)]" />
+                      <CaretRight className="size-4 text-[var(--ink-500)]" weight="bold" />
                     </div>
                   </Card>
                 );
@@ -448,7 +480,7 @@ function TargetSpeakingPractice({
           onClick={onBack}
           className="inline-flex items-center gap-1 text-[14px] font-medium text-[var(--ink-500)] hover:text-[var(--ink)] disabled:opacity-50"
         >
-          <CaretLeft className="size-4" /> 返回话题列表
+          <CaretLeft className="size-4" weight="bold" /> 返回话题列表
         </button>
 
         <div className="flex items-center gap-2">
@@ -726,7 +758,7 @@ function TargetSpeakingPractice({
 
       <div className="flex items-center justify-between pt-2">
         <Button disabled={rec.recording || idx <= 0} onClick={() => onGo(idx - 1)}>
-          <CaretLeft className="size-4" /> 上一题
+          <CaretLeft className="size-4" weight="bold" /> 上一题
         </Button>
         {idx >= total - 1 ? (
           <Button variant="primary" disabled={rec.recording} onClick={onBack}>
@@ -734,7 +766,7 @@ function TargetSpeakingPractice({
           </Button>
         ) : (
           <Button variant="primary" disabled={rec.recording} onClick={() => onGo(idx + 1)}>
-            下一题 <CaretRight className="size-4" />
+            下一题 <CaretRight className="size-4" weight="bold" />
           </Button>
         )}
       </div>

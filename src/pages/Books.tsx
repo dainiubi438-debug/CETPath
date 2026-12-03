@@ -127,7 +127,13 @@ export function BooksPage() {
     const active = settings.activeBook === b.id;
     const recommended = b.id === targetMeta.bookId;
     return (
-      <Card key={b.id} className={cn("relative flex flex-col overflow-hidden p-5", active && "card-raised before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-[var(--blue)]")}>
+      <Card
+        key={b.id}
+        className={cn(
+          "relative flex flex-col overflow-hidden p-5",
+          active && "shadow-[inset_0_0_0_2px_var(--blue),var(--elev-2)]",
+        )}
+      >
         <div className="flex items-start justify-between gap-2">
           <PixelIcon name="books" size={36} />
           <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -147,7 +153,11 @@ export function BooksPage() {
           已学 <span className="num text-[22px] text-[var(--ink)]">{done}</span> <span className="num">/ {b.count}</span>
         </div>
         {done > 0 && done < b.count && <Bubbles total={b.count} done={done} max={20} className="mt-2" />}
-        {!active && (
+        {active ? (
+          <div className="mt-4 flex h-10 items-center justify-center gap-1.5 rounded-[9px] bg-[var(--blue-tint)]/75 text-[13.5px] font-semibold text-[var(--blue)]">
+            <Check className="size-4" weight="bold" /> 当前正在学习
+          </div>
+        ) : (
           <Button className="mt-4" onClick={() => setSetting("activeBook", b.id)}>
             生词背完补这本
           </Button>
@@ -165,7 +175,12 @@ export function BooksPage() {
       />
 
       <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-        <Card className={cn("relative flex flex-col overflow-hidden p-5", !settings.activeBook && "card-raised before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-[var(--blue)]")}>
+        <Card
+          className={cn(
+            "relative flex flex-col overflow-hidden p-5",
+            !settings.activeBook && "shadow-[inset_0_0_0_2px_var(--blue),var(--elev-2)]",
+          )}
+        >
           <div className="flex items-start justify-between gap-2">
             <PixelIcon name="books" size={36} />
             {!settings.activeBook && (
@@ -179,10 +194,14 @@ export function BooksPage() {
           <div className="mt-4 text-[13px] text-[var(--ink-500)]">
             已学 <span className="num text-[22px] text-[var(--ink)]">{vocabLearned ?? 0}</span> <span className="num">/ {vocabCount ?? 0}</span>
           </div>
-          {settings.activeBook && (
+          {settings.activeBook ? (
             <Button className="mt-4" onClick={() => setSetting("activeBook", null)}>
               只背生词本
             </Button>
+          ) : (
+            <div className="mt-4 flex h-10 items-center justify-center gap-1.5 rounded-[9px] bg-[var(--blue-tint)]/75 text-[13.5px] font-semibold text-[var(--blue)]">
+              <Check className="size-4" weight="bold" /> 当前正在学习
+            </div>
           )}
         </Card>
         {primaryBooks.map(renderBookCard)}
@@ -195,7 +214,7 @@ export function BooksPage() {
             onClick={() => setShowOthers((v) => !v)}
             className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--ink-500)] hover:text-[var(--ink)]"
           >
-            <CaretDown className={cn("size-3.5 transition-transform", !showOthers && "-rotate-90")} />
+            <CaretDown className={cn("size-3.5 transition-transform", !showOthers && "-rotate-90")} weight="bold" />
             查看其他考试词书（{otherBooks.length} 本）
           </button>
           {showOthers && (
@@ -257,13 +276,13 @@ export function BooksPage() {
           </Card>
           <div className="mt-3 flex items-center justify-center gap-3 text-[14px] text-[var(--ink-500)]">
             <Button size="icon" variant="ghost" disabled={page === 0} onClick={() => setPage(page - 1)} aria-label="上一页">
-              <CaretLeft className="size-[18px]" />
+              <CaretLeft className="size-[18px]" weight="bold" />
             </Button>
             <span className="num">
               {page + 1} / {pages}
             </span>
             <Button size="icon" variant="ghost" disabled={page >= pages - 1} onClick={() => setPage(page + 1)} aria-label="下一页">
-              <CaretRight className="size-[18px]" />
+              <CaretRight className="size-[18px]" weight="bold" />
             </Button>
           </div>
         </>

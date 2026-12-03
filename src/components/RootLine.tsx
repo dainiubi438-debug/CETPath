@@ -30,7 +30,7 @@ export function RootLine({ info, onWord, className }: { info: RootInfo; onWord?:
             className="-my-1 -mr-1.5 inline-flex h-8 flex-none items-center gap-0.5 rounded-full px-2 text-[13px] text-[var(--ink-500)] hover:text-[var(--ink)]"
           >
             词源
-            <CaretDown className={cn("size-3.5 transition", open && "rotate-180")} />
+            <CaretDown className={cn("size-3.5 transition", open && "rotate-180")} weight="bold" />
           </button>
         )}
       </div>

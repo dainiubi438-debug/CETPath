@@ -338,7 +338,7 @@ body:has(.gr-wb, .ielts-cbt)::before {
     transform: translateY(1px);
   }
   .btn:disabled {
-    opacity: 0.5;
+    opacity: 0.55;
     pointer-events: none;
   }
   .btn-primary {
@@ -348,6 +348,12 @@ body:has(.gr-wb, .ielts-cbt)::before {
   }
   .btn-primary:hover {
     background: var(--blue-hover);
+  }
+  .btn-primary:disabled {
+    background: var(--paper-200);
+    color: var(--ink-300);
+    box-shadow: inset 0 0 0 1px rgba(28, 35, 48, 0.05);
+    opacity: 1;
   }
   .btn-secondary {
     background: #fff;

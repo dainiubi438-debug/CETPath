@@ -64,7 +64,7 @@ function MistakeRow({ row, q, paper }: { row: MasteryRow; q?: Question; paper?: 
         <span className="min-w-0 flex-1 basis-40 truncate text-[14px] text-[var(--ink-500)]">{q?.stem ? q.stem.replace(/\s+/g, " ").slice(0, 40) : ""}</span>
         <span className="flex flex-none items-center">
           <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="inline-flex h-10 items-center gap-1 rounded-[8px] px-2.5 text-[13px] font-medium text-[var(--ink-700)] hover:bg-[var(--paper-50)] hover:text-[var(--ink)]">
-            看解析 <CaretDown className={cn("size-3.5 transition-transform", open && "rotate-180")} />
+            看解析 <CaretDown className={cn("size-3.5 transition-transform", open && "rotate-180")} weight="bold" />
           </button>
           <Link to={`${paperPath(row.paperId)}?focus=${row.questionId}`} className="inline-flex h-10 items-center rounded-[8px] px-2.5 text-[13px] font-medium text-[var(--ink-500)] hover:bg-[var(--paper-50)] hover:text-[var(--ink)]">
             卷面
@@ -297,7 +297,7 @@ export function MistakesPage() {
                     </ul>
                     {list.length > ROWS && !more.has(paperId) && (
                       <button type="button" onClick={() => setMore(new Set(more).add(paperId))} className="mt-1 inline-flex h-10 items-center gap-1 text-[13px] font-medium text-[var(--ink-700)] hover:text-[var(--ink)]">
-                        还有 <span className="num">{list.length - ROWS}</span> 道 <CaretDown className="size-3.5" />
+                        还有 <span className="num">{list.length - ROWS}</span> 道 <CaretDown className="size-3.5" weight="bold" />
                       </button>
                     )}
                   </div>

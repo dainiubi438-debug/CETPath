@@ -122,7 +122,7 @@ export function SpeakingPage() {
           onClick={() => navigate("/speaking")}
           className="mb-4 inline-flex items-center gap-1 text-[14px] font-medium text-[var(--ink-500)] hover:text-[var(--ink)]"
         >
-          <CaretLeft className="size-4" /> 返回话题列表
+          <CaretLeft className="size-4" weight="bold" /> 返回话题列表
         </button>
         <PageHeader
           title={activeTopic.name}
@@ -555,7 +555,7 @@ function SpeakingPracticeScreen({
           onClick={onBackTopic}
           className="inline-flex items-center gap-1 text-[14px] font-medium text-[var(--ink-500)] hover:text-[var(--ink)] disabled:opacity-50"
         >
-          <CaretLeft className="size-4" /> {topic.name}
+          <CaretLeft className="size-4" weight="bold" /> {topic.name}
         </button>
         <div className="flex items-center gap-3">
           <span className="text-[13px] text-[var(--ink-500)]">
@@ -862,7 +862,7 @@ function SpeakingPracticeScreen({
       {/* Prev / Next Navigation */}
       <div className="flex items-center justify-between pt-2">
         <Button disabled={recording || idx === 0} onClick={() => onNavigateIdx(idx - 1)}>
-          <CaretLeft className="size-4" /> 上一题
+          <CaretLeft className="size-4" weight="bold" /> 上一题
         </Button>
         {idx >= topic.questions.length - 1 ? (
           <Button variant="primary" disabled={recording} onClick={onBackTopic}>
@@ -870,7 +870,7 @@ function SpeakingPracticeScreen({
           </Button>
         ) : (
           <Button variant="primary" disabled={recording} onClick={() => onNavigateIdx(idx + 1)}>
-            下一题 <CaretRight className="size-4" />
+            下一题 <CaretRight className="size-4" weight="bold" />
           </Button>
         )}
       </div>

@@ -609,7 +609,7 @@ export function ExplanationCard({ q, mine, answer = true, title, action, classNa
               aria-expanded={open}
               className="flex min-h-9 w-full items-center gap-2 rounded-[8px] text-left text-[13px] font-medium text-[var(--ink-500)] hover:text-[var(--ink)]"
             >
-              <CaretDown className={cn("size-4 flex-none transition-transform duration-150", open && "rotate-180")} />
+              <CaretDown className={cn("size-4 flex-none transition-transform duration-150", open && "rotate-180")} weight="bold" />
               {[f.vocab?.length && `生词 ${f.vocab.length}`, official && "官方解析原文"].filter(Boolean).join(" · ")}
             </button>
             {open && (
@@ -688,7 +688,7 @@ export function ExplanationCard({ q, mine, answer = true, title, action, classNa
             aria-expanded={open}
             className="mt-2 flex min-h-10 w-full items-center gap-2 rounded-[8px] text-left text-[14px] font-medium text-[var(--ink-700)] hover:text-[var(--ink)]"
           >
-            <CaretDown className={cn("size-4 flex-none text-[var(--ink-500)] transition-transform duration-150", open && "rotate-180")} />
+            <CaretDown className={cn("size-4 flex-none text-[var(--ink-500)] transition-transform duration-150", open && "rotate-180")} weight="bold" />
             {open ? "收起" : "展开"}
             {!open && inside && <span className="min-w-0 truncate font-normal text-[var(--ink-500)]">{inside}</span>}
           </button>

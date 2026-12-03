@@ -48,7 +48,7 @@ const MODES: {
   {
     id: "sentence",
     label: "长难句语法树",
-    desc: "抽出「主语 ──▶ 谓语 ──▶ 宾语」极简脊柱，并将各级从句、分词与插入语按母词树状挂接展开",
+    desc: "抽出「主语 → 谓语 → 宾语」极简脊柱，并将各级从句、分词与插入语按母词树状挂接展开",
     icon: TreeStructure,
   },
   {
@@ -397,6 +397,7 @@ export function AskPage() {
                     "ml-auto size-3 flex-none transition-transform",
                     shut && "-rotate-90",
                   )}
+                  weight="bold"
                 />
               </button>
               {g.paper && (
@@ -457,25 +458,31 @@ export function AskPage() {
       })}
     </div>
   ) : (
-    <p className="px-3 py-2 text-[13px] leading-relaxed text-[var(--ink-500)]">
-      按真题试卷自动归档你拆过的长难句语法树、难题破题链与作文批改。
-    </p>
+    <div className="mx-1.5 mt-2 rounded-[12px] border border-dashed border-[var(--line)] bg-white/60 p-3.5 text-center">
+      <ChatsCircle className="mx-auto size-5 text-[var(--ink-300)]" />
+      <p className="mt-1.5 text-[12.5px] font-medium text-[var(--ink-700)]">
+        暂无图解记录
+      </p>
+      <p className="mt-0.5 text-[11.5px] leading-[1.55] text-[var(--ink-500)]">
+        拆过的长难句语法树、难题破题流与作文批改会自动按试卷归档到这里。
+      </p>
+    </div>
   );
 
   const sidebar = (close?: ReactNode) => (
     <>
-      <div className="flex items-center gap-1 p-2.5">
+      <div className="flex h-12 flex-none items-center gap-1 border-b border-[var(--line-soft)] px-2.5">
         <button
           type="button"
           onClick={fresh}
-          className="flex flex-1 items-center gap-2 rounded-[10px] px-3 py-2 text-[14px] font-medium text-[var(--ink)] hover:bg-[var(--fill-quiet)]"
+          className="flex flex-1 items-center gap-2 rounded-[9px] px-2.5 py-1.5 text-[13.5px] font-semibold text-[var(--ink)] transition-colors hover:bg-white hover:shadow-2xs"
         >
-          <NotePencil className="size-[18px]" />
+          <NotePencil className="size-[17px] text-[var(--blue)]" weight="bold" />
           新建图解
         </button>
         {close}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-3">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2.5">
         {history}
       </div>
     </>
@@ -735,10 +742,10 @@ export function AskPage() {
                     disabled={!draft.trim()}
                     onClick={() => submitCurrent()}
                     className={cn(
-                      "inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[13px] font-medium text-white transition-opacity disabled:opacity-25",
+                      "inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold transition-all active:scale-95 disabled:bg-[#eef1f5] disabled:text-[#94a3b8] disabled:shadow-none",
                       mode === "writing"
-                        ? "bg-[var(--red)]"
-                        : "bg-[var(--ink)]",
+                        ? "bg-[var(--red)] text-white shadow-[0_2px_6px_rgba(217,48,37,0.28)]"
+                        : "bg-[var(--blue)] text-white shadow-[0_2px_6px_rgba(22,119,255,0.3)] hover:bg-[var(--blue-hover)]",
                     )}
                     aria-label="发送"
                   >

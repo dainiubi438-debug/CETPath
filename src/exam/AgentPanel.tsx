@@ -3,9 +3,11 @@ import { Link } from "react-router";
 import {
   ArrowCounterClockwise,
   ArrowUp,
+  ArrowUpRight,
   CaretDown,
   Check,
   Copy,
+  GearSix,
   MagnifyingGlass,
   Sparkle,
   SpeakerHigh,
@@ -121,9 +123,9 @@ function followUpChips(
   if (names.has("show_sentence_map")) {
     return [
       ...(ctx.word ? [`把「${ctx.word}」加入生词本`] : []),
-      "这句如果在阅读出题会怎么同义改写？",
+      "这句在阅读里会怎么同义改写",
       "挑出句中熟词僻义与高频词伙",
-      "按英译汉采分点讲讲中文语序怎么调",
+      "按英译汉采分点顺一下中文语序",
       ...(hasPaperPages && !ctx.word ? ["把这句结构标到卷面上"] : []),
     ].slice(0, 4);
   }
@@ -131,36 +133,36 @@ function followUpChips(
     return [
       "把定位句拆成可视化语法树",
       "画出这一篇的行文逻辑脉络图",
-      "深挖错项是怎么用原词拼接设陷阱的？",
-      "把这题的同义替换词组做成词卡",
+      "深挖错项原词拼接陷阱",
+      "把这题同义替换做成词卡",
     ];
   }
   if (names.has("show_logic_map")) {
     return [
-      "把核心主旨段的长难句拆成语法树",
-      "结合这套行文脉络讲讲主旨题怎么选",
-      "文中例证段是怎么服务于前文论点的？",
+      "把核心主旨段长难句拆成语法树",
+      "结合行文脉络讲讲主旨题怎么选",
+      "分析文中例证段如何支撑论点",
     ];
   }
   if (names.has("show_cards")) {
     return [
       ...(ctx.sentence ? ["把原句拆成可视化语法树"] : []),
       "把这些词全部加进生词本",
-      "在阅读选项里它常被替换成哪些词？",
+      "看它在阅读选项里的常见替换词",
     ].slice(0, 3);
   }
   if (names.has("show_writing_review")) {
     return [
       "再给一版更精炼好背的考场范文",
-      "指出我最影响档次的 2 个扣分硬伤",
-      "把亮点词伙做成词卡",
+      "指出最影响档次的 2 个扣分硬伤",
+      "把亮点词伙整理成词卡",
     ];
   }
   if (ctx.scenario === "listening") {
     return [
-      "哪里有连读、弱读或失爆？",
+      "标出连读、弱读与失爆位置",
       "把这句拆成可视化语法树",
-      "提取这句值得记的口语信号词",
+      "提取这句的听力设题信号词",
     ];
   }
   if (ctx.review) {
@@ -194,13 +196,18 @@ function followUpChips(
 /** 对话标题：卷面上问的那句、批改草稿，否则第一句提问 */
 export const chatTitle = (c: Pick<ChatRow, "ctx" | "messages">) => {
   const first = c.messages.find((m) => m.role === "user")?.content ?? "";
-  const raw =
-    c.ctx.scenario === "writing" && c.ctx.writingDraft
-      ? `批改：${c.ctx.writingDraft.slice(0, 36)}`
-      : c.ctx.sentence
-        ? `“${c.ctx.sentence}”`
-        : first || c.ctx.question || "新对话";
-  return raw.replace(/\s+/g, " ").slice(0, 40);
+  if (c.ctx.scenario === "writing" && c.ctx.writingDraft) {
+    const d = c.ctx.writingDraft.replace(/\s+/g, " ").trim();
+    return d.length > 34 ? `批改：${d.slice(0, 34).trimEnd()}…` : `批改：${d}`;
+  }
+  if (c.ctx.sentence) {
+    const s = c.ctx.sentence.replace(/\s+/g, " ").trim();
+    if (s.length <= 42) return `“${s}”`;
+    const cut = s.slice(0, 40).replace(/\s+[A-Za-z'-]*$/, "").trimEnd();
+    return `“${cut}…”`;
+  }
+  const clean = (first || c.ctx.question || "新对话").replace(/\s+/g, " ").trim();
+  return clean.length > 42 ? `${clean.slice(0, 40).trimEnd()}…` : clean;
 };
 
 const when = (t: number) => {
@@ -558,6 +565,7 @@ export function AgentPanel({
                   "size-3.5 transition-transform",
                   draftExpanded && "rotate-180",
                 )}
+                weight="bold"
               />
             </button>
             <p
@@ -681,21 +689,21 @@ export function AgentPanel({
               })}
 
               {!streaming && (m.content || hasVisuals) && (
-                <div className="flex flex-wrap items-center gap-3 pt-0.5 text-[12px] text-[var(--ink-500)]">
+                <div className="-ml-2 flex flex-wrap items-center gap-1 pt-1 pb-0.5 text-[12px] text-[var(--ink-500)]">
                   {m.content && (
                     <>
                       <button
                         type="button"
                         onClick={() => void copyText(m.content, i)}
-                        className="inline-flex items-center gap-1 hover:text-[var(--ink)]"
+                        className="inline-flex h-7 items-center gap-1 rounded-[7px] px-2 font-medium transition-colors hover:bg-[var(--paper-100)] hover:text-[var(--ink)]"
                       >
                         {copiedIdx === i ? (
                           <Check
-                            className="size-3 text-[var(--blue)]"
+                            className="size-3.5 text-[var(--blue)]"
                             weight="bold"
                           />
                         ) : (
-                          <Copy className="size-3" />
+                          <Copy className="size-3.5" />
                         )}
                         {copiedIdx === i ? "已复制" : "复制"}
                       </button>
@@ -711,9 +719,9 @@ export function AgentPanel({
                           msgs.slice(0, lastUserIdx),
                         )
                       }
-                      className="inline-flex items-center gap-1 hover:text-[var(--ink)]"
+                      className="inline-flex h-7 items-center gap-1 rounded-[7px] px-2 font-medium transition-colors hover:bg-[var(--paper-100)] hover:text-[var(--ink)]"
                     >
-                      <ArrowCounterClockwise className="size-3" />
+                      <ArrowCounterClockwise className="size-3.5" />
                       重新生成
                     </button>
                   )}
@@ -735,25 +743,26 @@ export function AgentPanel({
         )}
       </div>
 
-      {/* 底部常驻场景追问条 + 输入框 */}
-      <div className="sticky bottom-0 border-t border-[var(--line-soft)] bg-[var(--surface,white)]/95 px-3 pt-2 pb-3 backdrop-blur-sm">
+      {/* 底部常驻场景追问条 + 悬浮白卡输入框（去掉生硬通栏横线，拉开左右呼吸感） */}
+      <div className="sticky bottom-0 bg-gradient-to-t from-white via-white/97 to-white/75 px-4 pt-2.5 pb-3.5 backdrop-blur-md">
         {!busy && chips.length > 0 && (
-          <div className="mb-2 flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="-mx-1 mb-2.5 flex items-center gap-2 overflow-x-auto px-1 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {chips.map((q) => (
               <button
                 key={q}
                 type="button"
                 disabled={busyId !== null}
                 onClick={() => void send(q)}
-                className="flex-none rounded-full bg-[var(--paper-50)] px-2.5 py-1 text-[12px] text-[var(--ink-700)] ring-1 ring-[var(--line)] transition-colors hover:bg-[var(--blue-tint)] hover:text-[var(--blue)] hover:ring-[var(--blue)]/30 disabled:opacity-40"
+                className="group inline-flex h-8 flex-none items-center gap-1.5 rounded-full bg-white px-3 text-[12.5px] font-medium text-[#334155] shadow-[0_1px_2px_rgba(15,23,42,0.05),0_0_0_1px_rgba(15,23,42,0.09)] transition-all hover:-translate-y-px hover:bg-[#eff6ff] hover:text-[var(--blue)] hover:shadow-[0_3px_8px_-2px_rgba(22,119,255,0.16),0_0_0_1px_rgba(22,119,255,0.35)] active:translate-y-0 disabled:opacity-40"
               >
-                {q}
+                <span>{q}</span>
+                <ArrowUpRight className="size-3 text-[#94a3b8] transition-colors group-hover:text-[var(--blue)]" weight="bold" />
               </button>
             ))}
           </div>
         )}
         <form
-          className="rounded-[12px] border border-[var(--line)] bg-white px-2.5 pt-2 pb-1.5 transition-colors focus-within:border-[color-mix(in_oklab,var(--blue)_55%,transparent)]"
+          className="rounded-[16px] bg-white px-3.5 pt-2.5 pb-2 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.08),0_0_0_1px_rgba(15,23,42,0.1)] transition-shadow focus-within:shadow-[0_6px_22px_-4px_rgba(22,119,255,0.16),0_0_0_1.5px_rgba(22,119,255,0.6)]"
           onSubmit={(e) => {
             e.preventDefault();
             void send(draft);
@@ -761,7 +770,11 @@ export function AgentPanel({
         >
           <textarea
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              e.currentTarget.style.height = "auto";
+              e.currentTarget.style.height = `${Math.min(128, e.currentTarget.scrollHeight)}px`;
+            }}
             onKeyDown={(e) => {
               if (
                 e.key === "Enter" &&
@@ -773,30 +786,41 @@ export function AgentPanel({
               }
             }}
             rows={1}
-            placeholder="追问这道题的推导细节、定位句语法树或段落脉络…（Enter 发送）"
-            className="block max-h-32 min-h-6 w-full resize-none bg-transparent px-0.5 text-[14px] leading-6 outline-none focus-visible:outline-none"
-            style={{ outline: "none" }}
+            placeholder={
+              thread.ctx.scenario === "writing"
+                ? "追问修改原因，或让助教重写某一句…"
+                : thread.ctx.sentence
+                  ? "追问句法细节、同义改写或译法…"
+                  : "输入题号、原词原句或继续追问…"
+            }
+            className="block max-h-32 min-h-[26px] w-full resize-none bg-transparent text-[14px] leading-[22px] text-[var(--ink)] outline-none placeholder:text-[#94a3b8] focus-visible:outline-none"
+            style={{ outline: "none", ...(draft ? {} : { height: 26 }) }}
             aria-label="追问"
           />
-          <div className="flex items-center gap-2">
+          <div className="mt-1.5 flex items-center gap-2">
             <ModelPicker />
             <span className="flex-1" />
+            <span className="hidden text-[11.5px] text-[#94a3b8] sm:inline">
+              Enter 发送
+            </span>
             {busy ? (
               <button
                 type="button"
                 onClick={() => abort.current?.abort()}
-                className="grid size-7 flex-none place-items-center rounded-full bg-[var(--ink-700)] text-white"
+                className="grid size-8 flex-none place-items-center rounded-full bg-[var(--ink)] text-white shadow-xs transition-transform active:scale-95"
                 aria-label="停止"
               >
-                <Stop className="size-3" weight="fill" />
+                <Stop className="size-3.5" weight="fill" />
               </button>
             ) : (
               <button
                 type="submit"
                 disabled={!draft.trim()}
                 className={cn(
-                  "grid size-7 flex-none place-items-center rounded-full bg-[var(--blue)] text-white transition-opacity",
-                  !draft.trim() && "opacity-40",
+                  "grid size-8 flex-none place-items-center rounded-full transition-all active:scale-95",
+                  draft.trim()
+                    ? "bg-[var(--blue)] text-white shadow-[0_2px_6px_rgba(22,119,255,0.35)] hover:bg-[var(--blue-hover)]"
+                    : "bg-[#eef1f5] text-[#94a3b8]",
                 )}
                 aria-label="发送"
               >
@@ -810,17 +834,30 @@ export function AgentPanel({
   );
 }
 
-/** 输入框下面的模型下拉：后台设了几个可选模型就能切，选的记在本机 */
+/** 输入框左下角模型徽章：演示模式下提供一键接入自己模型的直达胶囊；多模型时支持即时切换 */
 function ModelPicker() {
   const m = useAgentModels();
   const [v, setV] = useState(() => pickedModel() ?? "");
   if (!m?.default) return null;
-  if (m.models.length < 2)
+  if (m.models.length < 2) {
+    if (m.default === "演示回答") {
+      return (
+        <Link
+          to="/settings#agent"
+          className="inline-flex h-6 items-center gap-1 rounded-full bg-[#f1f5f9] px-2.5 text-[11.5px] font-medium text-[#475569] transition-colors hover:bg-[#eff6ff] hover:text-[var(--blue)]"
+          title="当前使用内置离线演示回答，点击前往设置接入你自己的大模型"
+        >
+          <GearSix className="size-3" weight="bold" />
+          <span>演示模式 · 接模型</span>
+        </Link>
+      );
+    }
     return (
-      <span className="max-w-[200px] truncate pl-1.5 text-[12px] text-[var(--ink-500)]">
+      <span className="inline-flex h-6 max-w-[200px] items-center truncate rounded-full bg-[#f8fafc] px-2.5 text-[11.5px] font-medium text-[#64748b] ring-1 ring-[#e2e8f0]">
         {m.default}
       </span>
     );
+  }
   const cur = m.models.includes(v) ? v : m.default;
   return (
     <select
@@ -830,7 +867,7 @@ function ModelPicker() {
         setV(e.target.value);
         setPickedModel(e.target.value);
       }}
-      className="h-7 max-w-[200px] cursor-pointer truncate rounded-[7px] bg-transparent pr-1 pl-1.5 text-[12px] font-medium text-[var(--ink-500)] outline-none hover:bg-[var(--fill-quiet)] hover:text-[var(--ink-700)] focus:shadow-[0_0_0_2px_var(--blue)]"
+      className="h-6 max-w-[200px] cursor-pointer truncate rounded-full bg-[#f8fafc] px-2.5 text-[11.5px] font-medium text-[#475569] ring-1 ring-[#e2e8f0] outline-none transition-colors hover:bg-[#f1f5f9] hover:text-[#0f172a] focus:ring-[var(--blue)]"
     >
       {m.models.map((x) => (
         <option key={x} value={x}>
