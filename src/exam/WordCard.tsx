@@ -13,7 +13,7 @@ import { getRoots, type RootInfo } from "@/lib/roots";
 import { RootLine } from "@/components/RootLine";
 import { looksLikeEnglishSentence } from "@/lib/syntax";
 import type { TransLookup } from "@/lib/trans";
-import { aiGloss, glossCached, pickSense, type ContextSense } from "@/lib/contextSense";
+import { aiGloss, glossCached, pickSense, splitSense, type ContextSense } from "@/lib/contextSense";
 import { cn } from "@/lib/utils";
 import { Spinner } from "@/components/ui";
 import { BriefSenses, DefinitionLines, type LookupSource } from "@/components/WordPopover";
@@ -37,7 +37,12 @@ import { MarkWord } from "./cardParts";
  */
 
 const GAP = 8; // 卡片和要让开的原文之间
-const FUNCTION_WORDS = new Set("to on in of as at for with up out off by about from into over down away back through upon than".split(" "));
+// 这些词不显示本句义。scripts/build_gloss.py 的 STOP 是它再加上助动词和情态动词（离线不算，作实义词时这里照样现场给）
+const FUNCTION_WORDS = new Set(
+  ("the a an and or but nor of to in on at for with by from as is are was were be been being am it its this that these those " +
+    "he she they we you i his her their our your my me him them us not no " +
+    "than what which who whom whose when where why how up out off about into over down away back through upon").split(" "),
+);
 const EDGE = 8; // 卡片和可见区域边缘之间
 const MAX_H = 460;
 const MIN_H = 150; // 再矮就看不清了：宁可滚卷面
@@ -93,12 +98,13 @@ function useOnline(word: string, need: boolean) {
 
 /** 一条短语：短语、意思、出处小字，右边"加入生词本"（释义一起存） */
 /** 「本句义」：这个词在这句话里的意思。先拿整句译文对词典义项，对不上再问 AI；只有一个义项、虚词不显示 */
-function useContextSense(word: string | undefined, lines: string[], sentence: string, lookupTrans?: TransLookup): ContextSense | null | undefined {
+function useContextSense(word: string | undefined, lines: string[], sentence: string, lookupTrans?: TransLookup, senseOf?: (sentence: string, word: string) => string | null): ContextSense | null | undefined {
   const [, bump] = useState(0);
   const many = lines.join("，").split(/[,，;；]/).filter((x) => /[\u4e00-\u9fff]/.test(x)).length > 1;
   const on = !!word && !!sentence && many && !FUNCTION_WORDS.has(word.toLowerCase());
+  const pre = on ? senseOf?.(sentence, word!) : null;
   const local = on ? (lookupTrans?.(sentence) ?? { text: null, ready: true }) : null;
-  const matched = local?.text ? pickSense(lines, local.text) : null;
+  const matched = pre ? splitSense(pre) : local?.text ? pickSense(lines, local.text) : null;
   const needAi = on && !!local?.ready && !matched;
   const cached = needAi ? glossCached(word!, sentence) : null;
   useEffect(() => {
@@ -110,7 +116,7 @@ function useContextSense(word: string | undefined, lines: string[], sentence: st
     };
   }, [needAi, cached, word, sentence]);
   if (!on) return null;
-  if (!local?.ready) return undefined;
+  if (!matched && !local?.ready) return undefined;
   return matched ?? cached;
 }
 
@@ -191,6 +197,7 @@ export function WordCard({
   source,
   trans,
   senseTrans,
+  senseOf,
   onLookedUp,
   onClose,
   onTransOpen,
@@ -211,6 +218,8 @@ export function WordCard({
   trans: TransLookup;
   /** 对「本句义」用的整句译文：只查本地译文层，不能调模型（不给就不对译文，直接问 AI） */
   senseTrans?: TransLookup;
+  /** 预先算好的本句义（这句、这个词），有就直接用 */
+  senseOf?: (sentence: string, word: string) => string | null;
   onLookedUp: () => void;
   onClose: () => void;
   /** 整句译文开没开（卷面上把这句标成淡黄底，卡片让开整句） */
@@ -442,7 +451,7 @@ export function WordCard({
   const tokens = ctx?.tokens ?? [];
   const win: [number, number] | null = ctx && tokens.length > 1 ? [Math.max(0, ctx.at - 8), Math.min(tokens.length - 1, ctx.at + 8)] : null;
   const tr = showTrans && hit.sentence ? trans(hit.sentence) : null;
-  const sense = useContextSense(result && !parts ? hit.word : undefined, lines, hit.sentence, senseTrans);
+  const sense = useContextSense(result && !parts ? hit.word : undefined, lines, hit.sentence, senseTrans, senseOf);
   // 短语：这个词在这句里所在的短语（指着这条时卷面上整个短语框出来）。点的是 on、to、as 这类小词时，要的多半是短语：放在词义前面
   const phraseFirst = phrases.length > 0 && FUNCTION_WORDS.has(hit.word.toLowerCase());
   const phraseBox = phrases.length > 0 && !pick && (
