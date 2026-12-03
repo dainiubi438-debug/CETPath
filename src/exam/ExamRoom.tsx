@@ -1298,7 +1298,7 @@ export function ExamRoom({
   toolRef.current = tool;
   const lookupRef = useRef(lookupAt);
   lookupRef.current = lookupAt;
-  // 笔正在写、刚抬笔不到 PALM_MS，或接触面很大（手掌）时，手指轻点不查词
+  // 手指这一下多半是手掌（见 palmTouch）时不查词
   useEffect(() => {
     if (!stage) return;
     // 接触面大小按下时才准，抬起时浏览器常报 1
