@@ -15,6 +15,45 @@ async function translate(sentence: string): Promise<string | null> {
   return d.zh?.trim() || null;
 }
 
+const AI_KEY = "yz-ai-sent";
+const aiCache = new Map<string, string | null>(
+  (() => {
+    try {
+      return JSON.parse(localStorage.getItem(AI_KEY) ?? "[]") as [string, string][];
+    } catch {
+      return [];
+    }
+  })(),
+);
+const aiPending = new Map<string, Promise<string | null>>();
+
+/** 已经问过 AI 的一句：译文；问过但没有是 null；没问过是 undefined */
+export const aiTransCached = (sentence: string) => aiCache.get(sentence);
+
+/** 卷子译文层里没有的一句：让 AI 现场翻，翻好的存在本机（最多 300 句） */
+export function aiTrans(sentence: string): Promise<string | null> {
+  if (aiCache.has(sentence)) return Promise.resolve(aiCache.get(sentence)!);
+  let p = aiPending.get(sentence);
+  if (!p) {
+    p = (async () => {
+      const zh = (await agentEnabled()) ? await translate(sentence).catch(() => null) : null;
+      aiCache.set(sentence, zh);
+      aiPending.delete(sentence);
+      if (zh) {
+        const saved = [...aiCache].filter((e): e is [string, string] => !!e[1]).slice(-300);
+        try {
+          localStorage.setItem(AI_KEY, JSON.stringify(saved));
+        } catch {
+          /* 存不下就只留在内存里 */
+        }
+      }
+      return zh;
+    })();
+    aiPending.set(sentence, p);
+  }
+  return p;
+}
+
 /** 生词出处句的译文：先找这套卷的译文层，没有再让模型翻一句，翻好的存进生词本，下次直接用 */
 export function sourceZh(s: VocabSource): Promise<string | null> {
   if (s.zh) return Promise.resolve(s.zh);

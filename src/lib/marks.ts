@@ -13,12 +13,19 @@ export const COLORS = {
     { id: "red", label: "红", value: "#d0342c" },
     { id: "blue", label: "蓝", value: "#1559c4" },
     { id: "ink", label: "黑", value: "#1f2a3d" },
+    { id: "forest", label: "绿", value: "#1d8a4e" },
+    { id: "orange", label: "橙", value: "#e0701a" },
+    { id: "purple", label: "紫", value: "#7b3fc6" },
+    { id: "brown", label: "棕", value: "#8a5a2b" },
+    { id: "rose", label: "玫红", value: "#d6337a" },
   ],
   highlight: [
     { id: "yellow", label: "黄", value: "#ffe066" },
     { id: "green", label: "绿", value: "#9fe0a0" },
     { id: "pink", label: "粉", value: "#ffb0cc" },
     { id: "sky", label: "蓝", value: "#a8cdfb" },
+    { id: "peach", label: "橙", value: "#ffc58f" },
+    { id: "lilac", label: "紫", value: "#d9c0ff" },
   ],
 } as const;
 
@@ -32,10 +39,26 @@ export function colorValue(id: string) {
 }
 
 export const PEN_SIZES = [
+  { id: 0.7, label: "极细" },
   { id: 1.1, label: "细" },
   { id: 1.8, label: "中" },
   { id: 3, label: "粗" },
+  { id: 4.5, label: "特粗" },
 ] as const;
+
+/** 笔形：钢笔随压感变粗细；签字笔粗细均匀；铅笔细一点、淡一点；马克笔宽、半透明 */
+export type PenNib = "pen" | "gel" | "pencil" | "marker";
+export const PEN_NIBS: { id: PenNib; label: string }[] = [
+  { id: "pen", label: "钢笔" },
+  { id: "gel", label: "签字笔" },
+  { id: "pencil", label: "铅笔" },
+  { id: "marker", label: "马克笔" },
+];
+const NIB_SCALE: Record<PenNib, number> = { pen: 1, gel: 0.9, pencil: 0.8, marker: 3.4 };
+/** 笔迹画出来的不透明度 */
+export const nibOpacity = (nib?: PenNib) => (nib === "marker" ? 0.42 : nib === "pencil" ? 0.72 : 1);
+/** 直线的线宽 */
+export const nibLineWidth = (size: number, nib?: PenNib) => size * 0.9 * NIB_SCALE[nib ?? "pen"];
 
 export const NOTE_COLOR = "#f2b632";
 /** 荧光笔不从字上起笔时画的自由色带有多宽（PDF 点） */
@@ -44,13 +67,16 @@ export const MARKER_SIZE = 9;
 export const HOLD_MS = 300;
 
 /** 手写笔迹的轮廓多边形（perfect-freehand） */
-export function strokeOutline(points: number[][], size: number, pressure: boolean, last = true) {
-  return getStroke(points, { size, thinning: pressure ? 0.6 : 0.45, smoothing: 0.55, streamline: 0.4, simulatePressure: !pressure, last });
+export function strokeOutline(points: number[][], size: number, pressure: boolean, last = true, nib: PenNib = "pen") {
+  const w = size * NIB_SCALE[nib];
+  if (nib === "gel" || nib === "marker") return getStroke(points, { size: w, thinning: nib === "gel" ? 0.08 : 0, smoothing: 0.55, streamline: 0.45, simulatePressure: false, last });
+  if (nib === "pencil") return getStroke(points, { size: w, thinning: pressure ? 0.4 : 0.25, smoothing: 0.4, streamline: 0.35, simulatePressure: !pressure, last });
+  return getStroke(points, { size: w, thinning: pressure ? 0.6 : 0.45, smoothing: 0.55, streamline: 0.4, simulatePressure: !pressure, last });
 }
 
 /** 手写笔迹的轮廓路径（perfect-freehand 算出的多边形） */
-export function strokePath(points: number[][], size: number, pressure: boolean, last = true) {
-  const outline = strokeOutline(points, size, pressure, last);
+export function strokePath(points: number[][], size: number, pressure: boolean, last = true, nib: PenNib = "pen") {
+  const outline = strokeOutline(points, size, pressure, last, nib);
   if (outline.length < 2) return "";
   const avg = (a: number, b: number) => ((a + b) / 2).toFixed(2);
   let d = `M${outline[0][0].toFixed(2)},${outline[0][1].toFixed(2)} Q`;

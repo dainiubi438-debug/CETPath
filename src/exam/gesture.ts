@@ -5,7 +5,8 @@
 type Listener = () => void;
 const listeners = new Set<Listener>();
 
-export const gesture = { pinching: false, touchLookupAt: 0 };
+/** penDown / penAt：手写笔正按着、上次抬笔的时间（防手掌：笔写着或刚写完时，手指轻点不算） */
+export const gesture = { pinching: false, touchLookupAt: 0, penDown: false, penAt: 0 };
 
 export function startPinch() {
   gesture.pinching = true;

@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, type MouseEvent } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
-import { BookmarkSimple, Check, Pause, PencilLine, Play, Timer } from "@phosphor-icons/react";
+import { BookmarkSimple, Check, Pause, PencilLine, Play, Sparkle, Timer, X } from "@phosphor-icons/react";
 import type { Box, Group, PdfWordsPage, Question } from "@/lib/papers";
 import { wordAt, type MarkRow } from "@/lib/marks";
 import { cn } from "@/lib/utils";
@@ -65,7 +65,8 @@ export interface ExamPageProps {
   hitCur?: [number, number] | null; // 当前命中在这一页时
   activeWord?: number | null; // 正在查的词（这一页的单词序号）
   activeWords?: number[] | null; // 查词卡片认出的短语里的词（整个短语标出来）
-  sentence?: number | null; // 长按出译文的那一句（这一页的句子序号）：整句淡黄底
+  sentence?: number | null; // 译句、查词卡译整句的那一句（这一页的句子序号）：整句淡黄底
+  transLine?: TransLine | null; // 译句模式点的那一句：译文插在卷面上这句下面
   longs?: Map<number, number> | null; // 这一页上有长难句解析的句子：句子序号 → 它在这篇里的编号，句首标一个小号码
   hintId?: string | null; // 一道都没答时的第一题（题号或 `${id}@blank`）：它的空圈闪几下
   flags: Set<string>; // 标记待检查的题
@@ -221,7 +222,7 @@ function hitZones(boxes: { id: string; box: Box }[], scale: number): Map<string,
 
 function HitZone({ zone, label, onOpen }: { zone?: Zone; label: string; onOpen: () => void }) {
   if (!zone) return null;
-  return <button type="button" tabIndex={-1} aria-label={label} onClick={onOpen} className="absolute z-[7] hidden rounded-md pointer-coarse:block" style={zone} />;
+  return <button data-pen-through type="button" tabIndex={-1} aria-label={label} onClick={onOpen} className="absolute z-[7] hidden rounded-md pointer-coarse:block" style={zone} />;
 }
 
 /** 标记待检查的小书签：别在题号（或盖在题号上的字母、空位）的右上角，只压题号自己，不碰上一行和旁边的字 */
@@ -263,7 +264,7 @@ function QuestionMarker(p: MarkerProps) {
     <>
       {/* 在笔记层之上：选了笔、高亮也能点题号作答 */}
       <HitZone zone={p.zone} label={`第 ${q.number} 题`} onOpen={p.onToggle} />
-      <button
+      <button data-pen-through
         type="button"
         data-qid={p.id}
         onClick={p.onToggle}
@@ -286,7 +287,7 @@ function QuestionMarker(p: MarkerProps) {
       {/* 开始做这道题：空圈下面一个小秒表，点了才开始计时（再点暂停、继续）；答了以后这里换成用时。
           放在空圈前面画，两个的点按区域碰到时空圈在上 */}
       {p.start && !inline && !chosen && !judged && (
-        <button
+        <button data-pen-through
           type="button"
           tabIndex={-1}
           onClick={p.start.onStart}
@@ -304,7 +305,7 @@ function QuestionMarker(p: MarkerProps) {
       )}
       {/* 还没答：页边一个虚线空圈（像答题卡上没涂的格子），点它也能选；答了换成字母 */}
       {!inline && !chosen && !judged && (
-        <button
+        <button data-pen-through
           type="button"
           tabIndex={-1}
           onClick={p.onToggle}
@@ -348,7 +349,7 @@ function BlankMarker(p: MarkerProps) {
   return (
     <>
       <HitZone zone={p.zone} label={`第 ${q.number} 空`} onOpen={p.onToggle} />
-      <button
+      <button data-pen-through
         type="button"
         data-qid={p.id}
         onClick={p.onToggle}
@@ -379,7 +380,7 @@ function SetStart({ set, data, scale, on, running, onStart }: { set: TimeSet; da
   const x1 = lineEnd(set.box, data);
   const label = on ? (running ? "计时中" : "继续计时") : "开始计时";
   return (
-    <button
+    <button data-pen-through
       type="button"
       onClick={onStart}
       aria-label={on ? `${label}，点了${running ? "暂停" : "继续"}` : "开始计时：这一节每答一题记一次用时"}
@@ -405,7 +406,7 @@ function WriteMarker({ q, scale, written, time, onWrite }: { q: Question; scale:
   const cy = ((y0 + y1) / 2) * scale;
   return (
     <>
-      <button
+      <button data-pen-through
         type="button"
         onClick={onWrite}
         aria-label={`作答：${q.label ?? `第 ${q.number} 题`}${written ? "（已写）" : ""}`}
@@ -419,7 +420,7 @@ function WriteMarker({ q, scale, written, time, onWrite }: { q: Question; scale:
       {!inline && (
         <div className="absolute z-[3]" style={{ left: x0 * scale - 30, top: cy - 11 }}>
           <Tip label={written ? "已作答，点开修改" : "写答案"} side="top">
-            <button
+            <button data-pen-through
               type="button"
               onClick={onWrite}
               aria-label={`作答：${q.label ?? `第 ${q.number} 题`}`}
@@ -538,6 +539,46 @@ const WordLayer = memo(function WordLayer({
     </div>
   );
 });
+
+export interface TransLine {
+  sid: number;
+  text: string | null;
+  ready: boolean;
+  onClose: () => void;
+  onAsk?: () => void;
+}
+
+/** 译句：一条中文贴在这句最后一行下面，和这句一样宽（太窄时至少 280px）；贴到页底放不下就放到这句上面 */
+function InlineTrans({ t, data, scale }: { t: TransLine; data: PdfWordsPage; scale: number }) {
+  const ws = data.w.filter((w) => w[5] === t.sid);
+  if (!ws.length) return null;
+  const x0 = Math.min(...ws.map((w) => w[1]));
+  const x1 = Math.max(...ws.map((w) => w[3]));
+  const y0 = Math.min(...ws.map((w) => w[2]));
+  const y1 = Math.max(...ws.map((w) => w[4]));
+  const pageW = data.width * scale;
+  const width = Math.min(pageW - 8, Math.max(280, (x1 - x0) * scale + 16));
+  const left = Math.max(4, Math.min(pageW - width - 4, x0 * scale - 8));
+  const up = data.height - y1 < 90;
+  return (
+    <div
+      data-inline-trans
+      role="note"
+      className="animate-pop absolute z-[12] flex items-start gap-1.5 rounded-[8px] bg-white/95 py-1.5 pr-1 pl-2.5 shadow-[var(--shadow-float),0_0_0_1px_var(--line)] backdrop-blur-sm"
+      style={{ left, width, top: up ? y0 * scale - 4 : y1 * scale + 4, transform: up ? "translateY(-100%)" : undefined }}
+    >
+      <p className={cn("min-w-0 flex-1 py-0.5 leading-[1.6]", t.text ? "text-[15px] text-[var(--ink)]" : "text-[14px] text-[var(--ink-500)]")}>{!t.ready ? "正在翻译…" : (t.text ?? "这句还没有译文")}</p>
+      {t.onAsk && (
+        <button type="button" onClick={t.onAsk} aria-label="问 AI 这句" title="问 AI 这句" className="flex size-7 flex-none items-center justify-center rounded-full text-[var(--blue)] hover:bg-[var(--blue-tint)]">
+          <Sparkle className="size-4" weight="fill" />
+        </button>
+      )}
+      <button type="button" onClick={t.onClose} aria-label="收起译文" className="flex size-7 flex-none items-center justify-center rounded-full text-[var(--ink-500)] hover:bg-[var(--fill-quiet)] hover:text-[var(--ink)]">
+        <X className="size-3.5" weight="bold" />
+      </button>
+    </div>
+  );
+}
 
 /** 一页原卷：画布显示 PDF（画布池管画不画），上面依次叠高亮、单词层（查词）、笔迹、题号和听力按钮、便签 */
 export const ExamPage = memo(function ExamPage(p: ExamPageProps) {
@@ -706,7 +747,7 @@ export const ExamPage = memo(function ExamPage(p: ExamPageProps) {
           const playing = p.playingSeg === g.audioSegment;
           return (
             // 放在作答圈左边、压在它的扩大点按区上面，不然整个按钮都被作答圈接走
-            <div key={g.id} className="absolute z-[9]" style={{ left: Math.max(2, x0 * scale - 64), top: ((y0 + y1) / 2) * scale - 14 }}>
+            <div key={g.id} data-pen-through className="absolute z-[9]" style={{ left: Math.max(2, x0 * scale - 64), top: ((y0 + y1) / 2) * scale - 14 }}>
               <Tip label={playing ? "暂停" : `播放 ${g.title}`} side="top">
                 <button
                   type="button"
@@ -769,6 +810,7 @@ export const ExamPage = memo(function ExamPage(p: ExamPageProps) {
         )}
 
         <InkLayer page={index + 1} data={data} scale={scale} marks={p.notes} ink={p.ink} band={band} />
+        {p.transLine && <InlineTrans t={p.transLine} data={data} scale={scale} />}
       </div>
     </div>
   );

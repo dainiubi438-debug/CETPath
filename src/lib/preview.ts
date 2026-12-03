@@ -735,6 +735,17 @@ async function handle(path: string, body: Ctx, signal?: AbortSignal | null): Pro
         return json(502, { error: (e as Error).message });
       }
     }
+    case "/api/agent/gloss": {
+      const word = s(body.word, 60).trim();
+      const sent = s(body.sentence, 800).trim();
+      if (!c || !word || !sent) return json(503, { error: "预览版没接模型" });
+      try {
+        const out = await complete(c, [{ role: "user", content: `英语考试原文：${sent}\n\n单词：${word}\n\n这个词在这句话里是什么意思？只输出一行：词性缩写 + 空格 + 最贴切的中文释义（不超过 12 个字），例如：vt. 镇压` }], 600, 0);
+        return json(200, { zh: out.split("\n")[0].slice(0, 40) });
+      } catch (e) {
+        return json(502, { error: (e as Error).message });
+      }
+    }
     case "/api/agent/remember": {
       const turns = cleanTurns(body.messages);
       if (!c || !turns.length) return json(200, { profile: null });
@@ -804,6 +815,7 @@ export function installOwnModel() {
       }
       case "/api/agent/chat":
       case "/api/agent/remember":
+      case "/api/agent/gloss":
       case "/api/agent/sent": {
         let body: Ctx = {};
         try {
