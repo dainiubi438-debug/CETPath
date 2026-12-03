@@ -112,6 +112,18 @@ class RangeLoader extends pdfjs.PDFDataRangeTransport {
  */
 const PDF_ASSETS = { cMapUrl: "/pdfjs/cmaps/", cMapPacked: true, standardFontDataUrl: "/pdfjs/standard_fonts/" };
 
+/** 离线缓存里这份单词数据的旧版本（换了 ?v= 的）：新版拿到前先留着，离线时还能用旧的打开卷子 */
+async function oldWordsCopies(url: string) {
+  if (typeof caches === "undefined") return null;
+  const u = new URL(url, location.href);
+  const cache = await caches.open("paper-data");
+  const reqs = (await cache.keys()).filter((r) => {
+    const x = new URL(r.url);
+    return x.pathname === u.pathname && x.search !== u.search;
+  });
+  return { cache, reqs };
+}
+
 let cachePurgeDone = false;
 async function purgeStalePaperCaches() {
   if (cachePurgeDone) return;
@@ -131,8 +143,7 @@ async function purgeStalePaperCaches() {
           .filter((req) => {
             const u = new URL(req.url);
             return (
-              (/^\/papers\/pdf\/[^/]+\.words\.json$/.test(u.pathname) && u.search !== "?v=4") ||
-              (/^\/papers\/[^/]+\.json$/.test(u.pathname) && u.search !== "?v=2")
+              /^\/papers\/[^/]+\.json$/.test(u.pathname) && u.search !== "?v=2"
             );
           })
           .map((req) => dataCache.delete(req)),
@@ -677,8 +688,21 @@ export function ExamRoom({
       },
       (e: Error) => !cancelled && setError(`原卷加载失败：${e.message}`),
       );
-    fetch(paper.pdf.words)
+    const wordsUrl = paper.pdf.words;
+    fetch(wordsUrl)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then(
+        (d: { pages: PdfWordsPage[] }) => {
+          void oldWordsCopies(wordsUrl).then((o) => o && Promise.all(o.reqs.map((r) => o.cache.delete(r)))).catch(() => {});
+          return d;
+        },
+        async (e: Error) => {
+          const o = await oldWordsCopies(wordsUrl).catch(() => null);
+          const hit = o?.reqs.length ? await o.cache.match(o.reqs[0]) : undefined;
+          if (!hit) throw e;
+          return (await hit.json()) as { pages: PdfWordsPage[] };
+        },
+      )
       .then(
         (d: { pages: PdfWordsPage[] }) => !cancelled && setPages(d.pages),
         (e: Error) => !cancelled && setError(`单词数据加载失败：${e.message}`),
