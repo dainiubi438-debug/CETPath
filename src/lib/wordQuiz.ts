@@ -92,10 +92,17 @@ interface PoolItem {
 
 let poolPromise: Promise<Record<PosBucket, PoolItem[]>> | null = null;
 
+const GRAMMAR_PARTICLES = new Set([
+  "的", "地", "得", "使", "让", "令", "于", "与", "和", "及", "或", "被", "把", "对", "向", "在", "从", "化", "性",
+]);
+
+const PROPER_OR_NOISE_RE =
+  /(?:男子|女子)?名[）)]?|人名|姓氏|地名|首都|州名|省名|半岛|海峡|星期|月份|圣经|神话|星座|奥德赛|罗马|希腊|基督|伊斯兰/;
+
 function cjkChars(s: string): Set<string> {
   const set = new Set<string>();
   for (const ch of s) {
-    if (ch >= "\u4e00" && ch <= "\u9fff") set.add(ch);
+    if (ch >= "\u4e00" && ch <= "\u9fff" && !GRAMMAR_PARTICLES.has(ch)) set.add(ch);
   }
   return set;
 }
@@ -112,10 +119,13 @@ function loadDistractorPools(): Promise<Record<PosBucket, PoolItem[]>> {
     poolPromise = loadCore().then((coreMap: Record<string, CoreMeaningItem>) => {
       const buckets: Record<PosBucket, PoolItem[]> = { v: [], n: [], adj: [], adv: [], other: [] };
       for (const [w, item] of Object.entries(coreMap)) {
-        if (w.length < 3 || !/^[a-z]+$/.test(w)) continue;
-        if ((item.n ?? 0) < 2) continue;
+        if (w.length < 4 || !/^[a-z]+$/.test(w)) continue;
+        const freq = item.n ?? 0;
+        // 只选真题中真正高频且有区分度的核心考纲词（排除低频专有名词/音译词与超高频初中词）
+        if (freq < 14 || freq > 450) continue;
+        if (PROPER_OR_NOISE_RE.test(item.m || "")) continue;
         const m = compactCoreText(undefined, item.m);
-        if (!m || m.length < 2 || m.length > 28) continue;
+        if (!m || m.length < 4 || m.length > 26) continue;
         const pos = detectPos(m);
         buckets[pos].push({ w, m, pos, cjk: cjkChars(m) });
       }
@@ -134,7 +144,7 @@ function hashSeed(str: string): number {
   return h >>> 0;
 }
 
-/** 一阶正向测验：生成 1 个正确核心考义 + 3 个同词性、无近义字重叠的高频真题干扰项 */
+/** 一阶正向测验：生成 1 个正确核心考义 + 3 个同词性、同词长梯度、无近义字重叠的高频真题干扰项 */
 export async function buildMeaningChoices(word: string, entry: DictEntry, roundSalt = 0): Promise<QuizChoice[]> {
   const rightText = compactCoreText(entry);
   const rightCjk = cjkChars(rightText);
@@ -147,11 +157,13 @@ export async function buildMeaningChoices(word: string, entry: DictEntry, roundS
   const usedCjk = new Set(rightCjk);
   let seed = hashSeed(`${wLow}#m#${roundSalt}`);
 
-  for (let guard = 0; guard < 120 && distractors.length < 3; guard++) {
+  for (let guard = 0; guard < 180 && distractors.length < 3; guard++) {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     const cand = primary[seed % primary.length];
     if (!cand || cand.w === wLow) continue;
-    // 排除与目标词同词根前缀（前 4 字母相同可能是派生词）或中文核心字重合的近义项，避免歧义题
+    // 前 120 次采样优先匹配相近词长梯度，使抽象学术词对应抽象干扰项、短动词对应短动词
+    if (guard < 120 && Math.abs(cand.w.length - wLow.length) > 3) continue;
+    // 排除与目标词同词根前缀（前 4 字母相同可能是派生词）或中文核心实义字重合的近义项，避免歧义题
     if (wLow.length >= 4 && cand.w.slice(0, 4) === wLow.slice(0, 4)) continue;
     if (hasCjkOverlap(usedCjk, cand.cjk)) continue;
     distractors.push(cand.m);
