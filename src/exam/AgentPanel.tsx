@@ -48,9 +48,15 @@ const threads = new Map<string, ChatMsg[]>();
 /** 删掉一段对话时连内存里的缓存一起清掉，不然同一句再问会把删掉的内容带回来 */
 export const forgetThread = (id: string) => void threads.delete(id);
 
+const REVIEW_AUTO_PROMPT =
+  "帮我复盘这套卷子：错在哪、为什么错、哪类题花的时间多，优先点出最值得深挖的错题。";
+
+/** 旧版在句子/查词会话上误触发了整卷复盘首问：打开同一句时自动识别并重问正确的单句/单词问题 */
+const isMisroutedReviewChat = (id: string, msgs?: ChatMsg[] | null) =>
+  !id.startsWith("paper:") &&
+  Boolean(msgs?.length && msgs[0].role === "user" && msgs[0].content === REVIEW_AUTO_PROMPT);
+
 const firstAsk = (ctx: AgentContext) => {
-  if (ctx.review)
-    return "帮我复盘这套卷子：错在哪、为什么错、哪类题花的时间多，优先点出最值得深挖的错题。";
   if (ctx.question) return ctx.question;
   if (ctx.scenario === "writing" && ctx.writingDraft)
     return "请按真题评分标准红笔批改我的这篇作答，标出逐句修改原因并给出升格示范。";
@@ -58,6 +64,9 @@ const firstAsk = (ctx: AgentContext) => {
     return "这句听力原文为什么容易听漏？帮我点出连读弱读、信号词和句子骨架。";
   if (ctx.word)
     return `「${ctx.word}」在这句真题语境里是什么意思、常考熟词僻义和同义替换是什么？`;
+  if (ctx.sentence)
+    return "这句我没看懂，请用可视化语法树抽出主干脊柱并展开各级从句修饰。";
+  if (ctx.review) return REVIEW_AUTO_PROMPT;
   return "这句我没看懂，请用可视化语法树抽出主干脊柱并展开各级从句修饰。";
 };
 
@@ -91,6 +100,18 @@ function followUpChips(
         "挑两句最难的长句拆语法树",
         "整理这篇的高频同义替换词伙",
       ];
+    if (ctx.word && ctx.sentence)
+      return [
+        "拆清熟词僻义与真题搭配",
+        "把这句拆成可视化语法树",
+        "它在阅读里常怎么同义改写？",
+      ];
+    if (ctx.sentence)
+      return [
+        "拆成可视化语法树",
+        "挑出句中熟词僻义与搭配",
+        "讲讲这句翻译成中文怎么顺语序",
+      ];
     if (ctx.review)
       return ctx.reviewReady === false
         ? [
@@ -104,12 +125,6 @@ function followUpChips(
             "画出错题最多那篇的行文逻辑脉络图",
             "挑出本卷最难的长句拆语法树",
           ];
-    if (ctx.sentence)
-      return [
-        "拆成可视化语法树",
-        "挑出句中熟词僻义与搭配",
-        "讲讲这句翻译成中文怎么顺语序",
-      ];
     return [
       "画出文章的行文逻辑脉络图",
       "某道难题为什么选这个？画破题推导链",
@@ -166,13 +181,6 @@ function followUpChips(
       "提取这句的听力设题信号词",
     ];
   }
-  if (ctx.review) {
-    return [
-      "逐题画出我做错那几道的破题推导链",
-      "画出错题最多那篇的行文逻辑图",
-      "把错题涉及的同义替换做成词卡",
-    ];
-  }
   if (ctx.word && ctx.sentence) {
     return [
       "把这句拆成可视化语法树",
@@ -185,6 +193,13 @@ function followUpChips(
       "拆成可视化语法树",
       "整理这句的熟词僻义词卡",
       "按翻译采分点顺一下中文语序",
+    ];
+  }
+  if (ctx.review) {
+    return [
+      "逐题画出我做错那几道的破题推导链",
+      "画出错题最多那篇的行文逻辑图",
+      "把错题涉及的同义替换做成词卡",
     ];
   }
   return [
@@ -265,14 +280,25 @@ export function AgentPanel({
   useEffect(() => {
     let live = true;
     stickToBottom.current = true;
-    setMsgs(thread ? (threads.get(thread.id) ?? []) : []);
+    const mem = thread ? threads.get(thread.id) : undefined;
+    if (thread && isMisroutedReviewChat(thread.id, mem)) {
+      threads.delete(thread.id);
+      void db.chats.delete(thread.id);
+      setMsgs([]);
+    } else {
+      setMsgs(mem ?? []);
+    }
     setError(null);
     setNoted([]);
     setDraftExpanded(false);
-    // 历史对话（AI 助教页、上次打开）从本机库里取
+    // 历史对话（AI 助教页、上次打开）从本机库里取；若命中旧版误触发整卷复盘的脏记录则自动清理
     if (thread && !threads.has(thread.id))
       void db.chats.get(thread.id).then((row) => {
         if (!live || !row?.messages.length || threads.has(thread.id)) return;
+        if (isMisroutedReviewChat(thread.id, row.messages)) {
+          void db.chats.delete(thread.id);
+          return;
+        }
         threads.set(thread.id, row.messages);
         setMsgs(row.messages);
       });
@@ -397,20 +423,28 @@ export function AgentPanel({
     }
   };
 
-  // 第一次打开这句（本机也没有历史）：自动问一句
+  // 第一次打开这句（本机也没有历史，或刚清掉误触发复盘的脏记录）：自动问一句
   useEffect(() => {
+    const cached = thread ? threads.get(thread.id) : undefined;
+    if (thread && isMisroutedReviewChat(thread.id, cached)) {
+      threads.delete(thread.id);
+    }
     if (
       !thread ||
       !enabled ||
       noAutoAsk ||
       asked.current === thread.id ||
-      (threads.get(thread.id)?.length ?? 0) > 0
+      ((threads.get(thread.id)?.length ?? 0) > 0 && !isMisroutedReviewChat(thread.id, threads.get(thread.id)))
     )
       return;
     asked.current = thread.id;
     const id = thread.id;
     void db.chats.get(id).then((row) => {
-      if (row?.messages.length || (threads.get(id)?.length ?? 0) > 0) return;
+      if (row?.messages.length && isMisroutedReviewChat(id, row.messages)) {
+        void db.chats.delete(id);
+      } else if (row?.messages.length || (threads.get(id)?.length ?? 0) > 0) {
+        return;
+      }
       void send(firstAsk(thread.ctx));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps

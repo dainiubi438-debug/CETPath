@@ -377,7 +377,10 @@ def pretranslate():
         except Exception as e:  # noqa: BLE001
             print(aid, "失败", e, flush=True)
 
-def context_block(ctx: dict, is_followup: bool = False) -> str:
+QUESTION_OR_REVIEW_RE = re.compile(r"第\s*\d{1,2}\s*题|错题|复盘|失分|未答|这道题|哪道题|为什么选|怎么选|选项|题干")
+
+
+def context_block(ctx: dict, is_followup: bool = False, last_user: str = "") -> str:
     parts = []
     if ctx.get("article"):
         parts.append(
@@ -394,15 +397,36 @@ def context_block(ctx: dict, is_followup: bool = False) -> str:
         elif ctx.get("word") and is_followup:
             parts.append(f"最初点开的词/短语锚点：{str(ctx['word'])[:60]}")
         return "\n".join(parts)
+
+    sc = str(ctx.get("scenario") or "")
+    has_local_target = bool(ctx.get("sentence") or ctx.get("word") or ctx.get("writingDraft") or sc)
+    asks_paper_q = bool(QUESTION_OR_REVIEW_RE.search(last_user or ""))
+    is_pure_local_turn1 = has_local_target and not is_followup and not asks_paper_q
+
     if ctx.get("paper"):
         title = str(ctx["paper"])[:80]
         parts.append(f"试卷：{title}")
         if re.search(r"雅思|剑雅|机经|IELTS|Writing Task", title, re.I):
-            parts.append("这是雅思（IELTS）真题复盘：只按雅思机考命题规律、同义替换与 Band 评分标准讲解，不要扯四六级或考研。")
+            parts.append("这是雅思（IELTS）真题卷：只按雅思机考命题规律、同义替换与 Band 评分标准讲解，不要扯四六级或考研。")
         elif "四级" in title or "六级" in title:
             parts.append("这是大学英语四六级（CET）的卷子：只从四六级的角度讲，不要提考研。")
         elif "考研" in title:
             parts.append("这是考研英语的卷子：从考研的角度讲。")
+
+    if is_pure_local_turn1:
+        if ctx.get("word"):
+            parts.append(
+                f"【当前唯一核心任务：单点词/短语解析】学习者在卷面上选中了「{str(ctx['word'])[:60]}」并点击提问。"
+                "请只围绕下面这句话调用 show_cards 讲解该词/短语的本句语境义、真题常见考义、搭配与同义替换，正文只配 1 句点拨；"
+                "严禁跑去分析整套试卷错题、未答情况或做整卷复盘！"
+            )
+        elif ctx.get("sentence") and sc not in ("writing", "speaking", "listening"):
+            parts.append(
+                "【当前唯一核心任务：单句精讲】学习者在卷面上点击了「问这句」。"
+                "请只围绕下面这句英文拆解主干脊柱与从句修饰（长难句直接调用 show_sentence_map，正文最多 1 句点睛）；"
+                "严禁跑去分析整套试卷错题、未答情况或做整卷复盘！"
+            )
+
     if ctx.get("sentence"):
         if is_followup:
             parts.append(
@@ -410,15 +434,23 @@ def context_block(ctx: dict, is_followup: bool = False) -> str:
                 + (f"（最初点的词/短语：{str(ctx['word'])[:60]}）" if ctx.get("word") else "")
                 + "\n【重要追问指引】当前是后续追问轮次。若学习者转向追问某道具体题目（如“第 46 题”“这道题怎么选”“为什么选 C”）、段落逻辑或其他句子，"
                 "请直接从下方『这套卷的原文（含全部文章、结构化题号与选项明细）』、『学习者此刻在卷面上的位置』与『作答记录』中读取完整题干、四个选项和原文段落精准作答（讲题调用 show_answer_map，讲篇章调用 show_logic_map），绝不可说看不到试卷或题目信息！"
+                "若学习者仍在追问当前词句本身，则继续围绕该词句深入讲解，不要主动展开整卷错题复盘。"
             )
         else:
             parts.append(f"正在看的句子：{str(ctx['sentence'])[:1200]}")
     if ctx.get("question") and not ctx.get("sentence"):
         parts.append("这次不是针对某个句子，是一般的备考问题。")
-    if ctx.get("review") and ctx.get("reviewReady") is False:
-        parts.append("学习者正在做这套卷，还没交卷。下面是作答进度；他问到具体题目时照常直接解答：\n" + str(ctx["review"])[:2000])
-    elif ctx.get("review"):
-        parts.append("这次是做完一套题后的复盘。作答数据（错题、没答和超时的题逐条列出）：\n" + str(ctx["review"])[:9000])
+
+    if not has_local_target:
+        if ctx.get("review") and ctx.get("reviewReady") is False:
+            parts.append("学习者正在做这套卷，还没交卷。下面是作答进度；他问到具体题目时照常直接解答：\n" + str(ctx["review"])[:2000])
+        elif ctx.get("review"):
+            parts.append("这次是做完一套题后的复盘。作答数据（错题、没答和超时的题逐条列出）：\n" + str(ctx["review"])[:9000])
+    elif (is_followup or asks_paper_q) and ctx.get("review"):
+        parts.append(
+            "【本卷作答与错题记录（仅当学习者明确追问具体题目或错题时查阅；若仍在讨论词句本身，切勿主动展开整卷错题复盘）】\n"
+            + str(ctx["review"])[:6000]
+        )
     if ctx.get("view"):
         parts.append("学习者此刻在卷面上的位置（若他说“这道题”“这篇”“这段”优先结合此处判断）：" + str(ctx["view"])[:350])
     if ctx.get("marks"):
@@ -1199,19 +1231,23 @@ class Handler(BaseHTTPRequestHandler):
         last = next((str(t.get("content") or "") for t in reversed(turns) if t.get("role") == "user"), "")
         user_turn_count = sum(1 for t in turns if t.get("role") == "user")
         is_followup = user_turn_count >= 2
-        c0 = data.get("context") or {}
-        if (isinstance(c0, dict) and c0.get("sentence") and not c0.get("word") and not is_followup) or re.search(r"长难句|句子|这句|主干|结构|拆解|从句|语法树", last):
+        c0 = data.get("context") if isinstance(data.get("context"), dict) else {}
+        has_local_target = bool(c0.get("sentence") or c0.get("word") or c0.get("writingDraft") or c0.get("scenario"))
+        asks_paper_q = bool(QUESTION_OR_REVIEW_RE.search(last))
+        is_pure_local_turn1 = has_local_target and not is_followup and not asks_paper_q
+        if (c0.get("sentence") and not c0.get("word") and not is_followup) or re.search(r"长难句|句子|这句|主干|结构|拆解|从句|语法树", last):
             sys_msg += LONG_GUIDE
-        kind = cet_kind(last, c0 if isinstance(c0, dict) else {})
-        if kind:
-            sys_msg += "\n\n## 这类题怎么讲（名师方法，照这个思路讲，但不要提出处；回答格式仍按上面的要求，简短）\n" + CET_GUIDES[kind]
-        ikind = ielts_kind(last, c0 if isinstance(c0, dict) else {})
-        if ikind:
-            sys_msg += "\n\n## 雅思这类题怎么讲（回答格式仍按上面的要求，简短直接）\n" + IELTS_GUIDES[ikind]
-        kkind = kaoyan_kind(last, c0 if isinstance(c0, dict) else {})
-        if kkind:
-            sys_msg += "\n\n## 考研英语这类题怎么讲（名师方法，照这个思路讲，但不要提出处；回答格式仍按上面的要求，简短直接）\n" + KAOYAN_GUIDES[kkind]
-        ctx = context_block(data.get("context") or {}, is_followup=is_followup)
+        if not is_pure_local_turn1:
+            kind = cet_kind(last, c0)
+            if kind:
+                sys_msg += "\n\n## 这类题怎么讲（名师方法，照这个思路讲，但不要提出处；回答格式仍按上面的要求，简短）\n" + CET_GUIDES[kind]
+            ikind = ielts_kind(last, c0)
+            if ikind:
+                sys_msg += "\n\n## 雅思这类题怎么讲（回答格式仍按上面的要求，简短直接）\n" + IELTS_GUIDES[ikind]
+            kkind = kaoyan_kind(last, c0)
+            if kkind:
+                sys_msg += "\n\n## 考研英语这类题怎么讲（名师方法，照这个思路讲，但不要提出处；回答格式仍按上面的要求，简短直接）\n" + KAOYAN_GUIDES[kkind]
+        ctx = context_block(c0, is_followup=is_followup, last_user=last)
         if ctx:
             sys_msg += "\n\n" + ctx
         try:

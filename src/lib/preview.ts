@@ -123,34 +123,61 @@ function kaoyanKind(last: string, ctx: Ctx, words?: [string, string][]): string 
   return null;
 }
 
-function contextBlock(ctx: Ctx) {
+const QUESTION_OR_REVIEW_RE = /第\s*\d{1,2}\s*题|错题|复盘|失分|未答|这道题|哪道题|为什么选|怎么选|选项|题干/;
+
+function contextBlock(ctx: Ctx, isFollowup = false, lastUser = "") {
   const p: string[] = [];
   if (ctx.article) {
     p.push(`学习者在读一篇外刊：${s(ctx.paper, 200)}（${s(ctx.article, 300)}）。这不是考试卷，没有作答记录，别提复盘和错题。按四六级阅读的角度讲：长难句、同义替换、话题词汇；让出题就按四六级阅读题型（仔细阅读单选、段落匹配、选词填空）用 show_quiz 出。`);
     if (ctx.paperText) p.push("文章原文（标题在第一行）：\n" + s(ctx.paperText, 30000));
-    if (ctx.sentence) p.push(`正在看的句子：${s(ctx.sentence, 1200)}`);
-    if (ctx.word) p.push(`他点的词：${s(ctx.word, 60)}`);
+    if (ctx.sentence) p.push(`${isFollowup ? "最初点开的句子锚点" : "正在看的句子"}：${s(ctx.sentence, 1200)}`);
+    if (ctx.word) p.push(`${isFollowup ? "最初点开的词/短语锚点" : "他点的词"}：${s(ctx.word, 60)}`);
     return p.join("\n");
   }
+  const sc = String(ctx.scenario ?? "");
+  const hasLocalTarget = Boolean(ctx.sentence || ctx.word || ctx.writingDraft || sc);
+  const asksPaperQ = QUESTION_OR_REVIEW_RE.test(lastUser);
+  const isPureLocalTurn1 = hasLocalTarget && !isFollowup && !asksPaperQ;
+
   if (ctx.paper) {
     const title = s(ctx.paper, 80);
     p.push(`试卷：${title}`);
-    if (/雅思|剑雅|机经|IELTS|Writing Task/i.test(title)) p.push("这是雅思（IELTS）真题复盘：只按雅思机考命题规律、同义替换与 Band 评分标准讲解，不要扯四六级或考研。");
+    if (/雅思|剑雅|机经|IELTS|Writing Task/i.test(title)) p.push("这是雅思（IELTS）真题卷：只按雅思机考命题规律、同义替换与 Band 评分标准讲解，不要扯四六级或考研。");
     else if (/四级|六级/.test(title)) p.push("这是大学英语四六级（CET）的卷子：只从四六级的角度讲，不要提考研。");
     else if (title.includes("考研")) p.push("这是考研英语的卷子：从考研的角度讲。");
   }
-  if (ctx.sentence) p.push(`正在看的句子：${s(ctx.sentence, 1200)}`);
+  if (isPureLocalTurn1) {
+    if (ctx.word) {
+      p.push(`【当前唯一核心任务：单点词/短语解析】学习者在卷面上选中了「${s(ctx.word, 60)}」并点击提问。请只围绕下面这句话调用 show_cards 讲解该词/短语的本句语境义、真题常见考义、搭配与同义替换，正文只配 1 句点拨；严禁跑去分析整套试卷错题、未答情况或做整卷复盘！`);
+    } else if (ctx.sentence && !["writing", "speaking", "listening"].includes(sc)) {
+      p.push("【当前唯一核心任务：单句精讲】学习者在卷面上点击了「问这句」。请只围绕下面这句英文拆解主干脊柱与从句修饰（长难句直接调用 show_sentence_map，正文最多 1 句点睛）；严禁跑去分析整套试卷错题、未答情况或做整卷复盘！");
+    }
+  }
+  if (ctx.sentence) {
+    if (isFollowup) {
+      p.push(
+        `本段对话最初点开的句子锚点：${s(ctx.sentence, 1200)}` +
+          (ctx.word ? `（最初点的词/短语：${s(ctx.word, 60)}）` : "") +
+          "\n【重要追问指引】当前是后续追问轮次。若学习者转向追问某道具体题目（如“第 46 题”“这道题怎么选”“为什么选 C”）、段落逻辑或其他句子，请直接从下方『这套卷的原文』、『学习者此刻在卷面上的位置』与『作答记录』中读取完整题干、四个选项和原文段落精准作答，绝不可说看不到试卷或题目信息！若仍在追问当前词句本身，则继续围绕该词句深入讲解，不要主动展开整卷错题复盘。",
+      );
+    } else {
+      p.push(`正在看的句子：${s(ctx.sentence, 1200)}`);
+    }
+  }
   if (ctx.question && !ctx.sentence) p.push("这次不是针对某个句子，是一般的备考问题。");
-  if (ctx.review && ctx.reviewReady === false) p.push("学习者正在做这套卷，还没交卷。下面是作答进度；他问到具体题目时照常直接解答：\n" + s(ctx.review, 2000));
-  else if (ctx.review) p.push("这次是做完一套题后的复盘。作答数据（错题、没答和超时的题逐条列出）：\n" + s(ctx.review, 9000));
+  if (!hasLocalTarget) {
+    if (ctx.review && ctx.reviewReady === false) p.push("学习者正在做这套卷，还没交卷。下面是作答进度；他问到具体题目时照常直接解答：\n" + s(ctx.review, 2000));
+    else if (ctx.review) p.push("这次是做完一套题后的复盘。作答数据（错题、没答和超时的题逐条列出）：\n" + s(ctx.review, 9000));
+  } else if ((isFollowup || asksPaperQ) && ctx.review) {
+    p.push("【本卷作答与错题记录（仅当学习者明确追问具体题目或错题时查阅；若仍在讨论词句本身，切勿主动展开整卷错题复盘）】\n" + s(ctx.review, 6000));
+  }
   if (ctx.view) p.push("学习者此刻在卷面上的位置：" + s(ctx.view, 300));
   if (ctx.marks) p.push("学习者在卷面上的标注（高亮、划线、便签）：\n" + s(ctx.marks, 3000));
   if (ctx.ink) p.push("学习者的手写笔记（已从笔迹识别成文字，可能有个别字认错）。先读懂它们：他圈了哪些词、写了什么释义、可能卡在哪；被问到笔记时归纳成几条要点，别逐条照念：\n" + s(ctx.ink, 3000));
   if (ctx.paperText)
     p.push("这套卷的原文（按页，从卷面文字层取；扫描卷可能有个别识别错字，按上下文理解）。问到某题时直接从这里找题目、选项和文章。每句一行，文章正文按卷面分好了段，标着〔第 N 段〕（每篇从 1 数，跨页接着数）；说“第几段”“第几句”、引用原文时都按这里的分段和分句来，别自己重新数：\n" + s(ctx.paperText, 40000));
-  if (ctx.word) p.push(`他点的词：${s(ctx.word, 60)}（请结合该句语境调用 show_cards 展示语境义、常考义、搭配与同义替换，正文只用一句话点拨）`);
+  if (ctx.word && !isFollowup) p.push(`他点的词：${s(ctx.word, 60)}（请结合该句语境调用 show_cards 展示语境义、常考义、搭配与同义替换，正文只用一句话点拨）`);
   if (ctx.syntax) p.push(`这句已有的结构解析（可参考，有错可以纠正）：${JSON.stringify(ctx.syntax).slice(0, 2000)}`);
-  const sc = String(ctx.scenario ?? "");
   if (sc === "listening") p.push("当前场景：听力精练（精听/听写/跟读）。重点分析这句为什么容易听不出（连读、弱读、吞音、失爆、英美音差异）、信号词和听力设题点；若句子结构复杂同时调 show_sentence_map，若有核心听力词块调 show_cards。");
   else if (sc === "writing") p.push("当前场景：写作/翻译红笔批改。必须调用 show_writing_review 输出估分、维度评价、2–4 处红笔逐句纠错升格、完整高分范文/参考译文与亮点词块；正文只写一句总体鼓励或提分关键，不要重复卡片内容。");
   else if (sc === "speaking") p.push("当前场景：口语模考考官点评。必须调用 show_writing_review（kind='speaking'）输出预估分档、四维简评、2–3 处口语表达纠错升级、地道自然高分改写版及口语词块；并在正文里给出 1 个英文考官追问供学习者继续对练。");
@@ -655,15 +682,20 @@ async function chat(data: Ctx, signal?: AbortSignal | null) {
   if (!turns.length || !["user", "tool"].includes(turns[turns.length - 1].role)) return json(400, { error: "没有问题" });
   const ctx = (data.context && typeof data.context === "object" ? data.context : {}) as Ctx;
   const last = [...turns].reverse().find((t) => t.role === "user")?.content ?? "";
+  const isFollowup = turns.filter((t) => t.role === "user").length >= 2;
+  const hasLocalTarget = Boolean(ctx.sentence || ctx.word || ctx.writingDraft || ctx.scenario);
+  const isPureLocalTurn1 = hasLocalTarget && !isFollowup && !QUESTION_OR_REVIEW_RE.test(last);
   let sys = pr.system + `\n\n今天是 ${today()}。` + "\n\n## 关于这位学习者\n" + profileBlock(data);
-  if (ctx.sentence || /长难句|句子|这句|主干|结构|拆解|从句/.test(last)) sys += pr.longGuide;
-  const kind = cetKind(last, ctx, pr.cetWords);
-  if (kind) sys += "\n\n## 这类题怎么讲（名师方法，照这个思路讲，但不要提出处；回答格式仍按上面的要求，简短）\n" + pr.cetGuides[kind];
-  const ikind = ieltsKind(last, ctx, pr.ieltsWords);
-  if (ikind && pr.ieltsGuides?.[ikind]) sys += "\n\n## 雅思这类题怎么讲（回答格式仍按上面的要求，简短直接）\n" + pr.ieltsGuides[ikind];
-  const kkind = kaoyanKind(last, ctx, pr.kaoyanWords);
-  if (kkind && pr.kaoyanGuides?.[kkind]) sys += "\n\n## 考研英语这类题怎么讲（名师方法，照这个思路讲，但不要提出处；回答格式仍按上面的要求，简短直接）\n" + pr.kaoyanGuides[kkind];
-  const cb = contextBlock(ctx);
+  if ((ctx.sentence && !ctx.word && !isFollowup) || /长难句|句子|这句|主干|结构|拆解|从句|语法树/.test(last)) sys += pr.longGuide;
+  if (!isPureLocalTurn1) {
+    const kind = cetKind(last, ctx, pr.cetWords);
+    if (kind) sys += "\n\n## 这类题怎么讲（名师方法，照这个思路讲，但不要提出处；回答格式仍按上面的要求，简短）\n" + pr.cetGuides[kind];
+    const ikind = ieltsKind(last, ctx, pr.ieltsWords);
+    if (ikind && pr.ieltsGuides?.[ikind]) sys += "\n\n## 雅思这类题怎么讲（回答格式仍按上面的要求，简短直接）\n" + pr.ieltsGuides[ikind];
+    const kkind = kaoyanKind(last, ctx, pr.kaoyanWords);
+    if (kkind && pr.kaoyanGuides?.[kkind]) sys += "\n\n## 考研英语这类题怎么讲（名师方法，照这个思路讲，但不要提出处；回答格式仍按上面的要求，简短直接）\n" + pr.kaoyanGuides[kkind];
+  }
+  const cb = contextBlock(ctx, isFollowup, last);
   if (cb) sys += "\n\n" + cb;
   let r: Response;
   try {
