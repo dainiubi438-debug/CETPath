@@ -1,6 +1,6 @@
 import { agentHeaders } from "./agent";
 import { findContextPhrase, normalizePhraseKey, type ContextPhraseFile } from "./contextPhraseCore";
-import { sentenceKey } from "./trans";
+import { PAPER_DATA_VER, sentenceKey } from "./trans";
 
 export { findContextPhrase, normalizePhraseKey, type ContextPhraseFile };
 
@@ -35,7 +35,7 @@ export function loadContextPhrases(paperId?: string): Promise<ContextPhraseFile 
   if (!url) return Promise.resolve(null);
   let p = fileCache.get(url);
   if (!p) {
-    p = fetch(url)
+    p = fetch(`${url}?v=${PAPER_DATA_VER}`)
       .then(async (r) => {
         if (!r.ok || !/json/i.test(r.headers.get("content-type") ?? "")) return null;
         const data = (await r.json()) as ContextPhraseFile;

@@ -16,8 +16,20 @@ import fitz
 ROOT = Path(__file__).resolve().parent.parent
 WORD_CHAR = re.compile(r"[A-Za-z0-9'\-]")
 HARD_GAP = 8.0  # 超过这个间距（pt）一定是不同的词
-# 这份 PDF 字体编码里的特殊字形
-CHAR_MAP = {0x1001B3: "'", 0xFF27: "-"}
+# 这份 PDF 字体编码里的特殊字形与弯引号/连字符归一化
+CHAR_MAP = {
+    0x1001B3: "'",
+    0xFF27: "-",
+    0x2018: "'",
+    0x2019: "'",
+    0x00B4: "'",
+    0x2032: "'",
+    0x02BC: "'",
+    0x2010: "-",
+    0x2011: "-",
+    0x2012: "-",
+    0x2013: "-",
+}
 
 
 def norm(c):

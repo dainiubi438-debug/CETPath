@@ -222,6 +222,107 @@ const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
 const NO_HITS: FindHit[] = [];
 
+const CROSS_SENT_END_RE = /[.?!。？！][”"’')）\]]*$/;
+const CROSS_ABBR_RE = /^(?:\d+\.|Mr\.|Mrs\.|Ms\.|Dr\.|Prof\.|St\.|Jr\.|Sr\.|vs\.|etc\.|e\.g\.|i\.e\.|U\.S\.|U\.K\.|Ph\.D\.|M\.A\.|B\.A\.|a\.m\.|p\.m\.|Inc\.|Co\.|Ltd\.|Corp\.|Fig\.|No\.|Vol\.|p\.|pp\.|al\.|[A-Z]\.)$/i;
+const CROSS_HEAD_RE = /^(?:Section\s+[A-D1-4]|Passage\s+(?:One|Two|Three|1|2|3)|Part\s+[I1VX]+|Directions\s*:|Questions?\s+\d+|\d{1,2}\s*[.．)、]|[A-O]\s*[)）](?![,，]))/i;
+const CROSS_TAIL_CONT = new Set([
+  "the", "a", "an", "to", "of", "in", "on", "for", "with", "by", "from", "as", "at",
+  "into", "between", "through", "about", "over", "after", "before", "under", "without",
+  "and", "or", "but", "that", "which", "who", "whose", "where", "when", "while", "because",
+  "if", "unless", "although", "though", "than", "is", "are", "was", "were", "be", "been",
+  "has", "have", "had", "can", "could", "will", "would", "should", "may", "might", "must",
+  "their", "his", "her", "its", "our", "your", "this", "these", "those", "such", "more", "most",
+]);
+
+function isCrossPageSentencePair(prevS: string, nextS: string): boolean {
+  const a = prevS.trim();
+  const b = nextS.trim();
+  if (!a || !b) return false;
+  const lastTok = a.split(/\s+/).pop() ?? "";
+  if (CROSS_SENT_END_RE.test(a) && !CROSS_ABBR_RE.test(lastTok)) return false;
+  if (CROSS_HEAD_RE.test(b)) return false;
+  if (!/[A-Za-z]/.test(a) || !/[A-Za-z]/.test(b)) return false;
+  const firstAlpha = b.replace(/^[\s“"'‘([[]+/, "")[0] ?? "";
+  if (firstAlpha >= "a" && firstAlpha <= "z") return true;
+  const cleanLast = lastTok.toLowerCase().replace(/[,;—-]+$/, "");
+  return /[,—-]$/.test(a) || CROSS_TAIL_CONT.has(cleanLast);
+}
+
+function stitchCrossPageText(a: string, b: string): string {
+  const ta = a.trimEnd();
+  const tb = b.trimStart();
+  if (/[A-Za-z]{2,}-$/.test(ta) && /^[a-z]{2,}/.test(tb)) {
+    return `${ta.slice(0, -1)}${tb}`;
+  }
+  return `${ta} ${tb}`;
+}
+
+/** 解析当前页某句是否跨页延续：若跨上下页，返回完整拼接句与另一半所在的 {page, sid}，实现跨页无缝高亮与完整句译 */
+function resolvePaperSentence(pages: PdfWordsPage[], page: number, sid: number): { sentence: string; extra: { page: number; sid: number } | null } {
+  const cur = pages[page - 1];
+  const s = cur?.s[sid] ?? "";
+  if (!cur || !s) return { sentence: s, extra: null };
+  if (sid === cur.s.length - 1 && page < pages.length && pages[page]?.s.length) {
+    const nextS = pages[page].s[0];
+    if (isCrossPageSentencePair(s, nextS)) {
+      return { sentence: stitchCrossPageText(s, nextS), extra: { page: page + 1, sid: 0 } };
+    }
+  }
+  if (sid === 0 && page > 1 && pages[page - 2]?.s.length) {
+    const prevPage = pages[page - 2];
+    const prevSid = prevPage.s.length - 1;
+    const prevS = prevPage.s[prevSid];
+    if (isCrossPageSentencePair(prevS, s)) {
+      return { sentence: stitchCrossPageText(prevS, s), extra: { page: page - 1, sid: prevSid } };
+    }
+  }
+  return { sentence: s, extra: null };
+}
+
+function escapeReg(s: string) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** 构造卷面点词信息：自动拼接跨页原句，并把行尾连字符断词（如 caref- / ully）还原为完整单词查词且双框高亮 */
+function buildPaperWordHit(pages: PdfWordsPage[], page: number, k: number, scale: number): { click: WordClick; pairIndex: number | null; extraSent: { page: number; sid: number } | null } {
+  const data = pages[page - 1];
+  const [rawWord, , y0, , y1, sid] = data.w[k];
+  const rawSent = data.s[sid] ?? "";
+  const { sentence, extra } = resolvePaperSentence(pages, page, sid);
+  let word = rawWord;
+  let pairIndex: number | null = null;
+
+  if (k + 1 < data.w.length && data.w[k + 1][5] === sid && data.w[k + 1][2] > y1 - 2) {
+    const cand = rawWord + data.w[k + 1][0];
+    if (cand.length >= 4 && new RegExp(`(?<![A-Za-z])${escapeReg(cand)}(?![A-Za-z])`, "i").test(rawSent)) {
+      word = cand;
+      pairIndex = k + 1;
+    }
+  } else if (k > 0 && data.w[k - 1][5] === sid && y0 > data.w[k - 1][4] - 2) {
+    const cand = data.w[k - 1][0] + rawWord;
+    if (cand.length >= 4 && new RegExp(`(?<![A-Za-z])${escapeReg(cand)}(?![A-Za-z])`, "i").test(rawSent)) {
+      word = cand;
+      pairIndex = k - 1;
+    }
+  }
+
+  let nth = wordNth(data, k);
+  if (extra && extra.page < page) {
+    // 当前点在跨页句的下半页（sid === 0），把上半页末句中同前缀词计数叠加上去
+    const prevData = pages[extra.page - 1];
+    const re = new RegExp(`^${escapeReg(word)}\\w*`, "i");
+    for (const pw of prevData.w) if (pw[5] === extra.sid && re.test(pw[0])) nth++;
+  } else if (pairIndex != null) {
+    nth = 0;
+  }
+
+  return {
+    click: { word, sentence, rect: wordRect(page, data, k, scale), page, index: k, nth },
+    pairIndex,
+    extraSent: extra,
+  };
+}
+
 // 工具按功能分三组：选择 / 笔 / 擦和套索
 /** short：工具栏上图标旁的字（套索、橡皮擦不常用，只放图标） */
 const TOOLS: { id: Tool; label: string; short?: string; key: string; Icon: Icon; group: 0 | 1 | 2 }[] = [
@@ -563,8 +664,10 @@ export function ExamRoom({
   const [agentFlash, setAgentFlash] = useState<{ page: number; range: [number, number] } | null>(null); // Agent 里点了引用的原文：卷面那一句闪一下
   const agentFlashT = useRef(0);
   const [hit, setHit] = useState<WordClick | null>(null);
+  const [hitPairIndex, setHitPairIndex] = useState<number | null>(null);
+  const [hitExtraSent, setHitExtraSent] = useState<{ page: number; sid: number } | null>(null);
   // 长按一句（鼠标右键）：这句的译文放在底部条，卷面上这句淡黄底
-  const [sent, setSent] = useState<{ page: number; sid: number; sentence: string; n: number } | null>(null);
+  const [sent, setSent] = useState<{ page: number; sid: number; sentence: string; n: number; extra?: { page: number; sid: number } | null } | null>(null);
   // 句子译文层：undefined 还在取，null 这套没有
   const [transFile, setTransFile] = useState<TransFile | null | undefined>(undefined);
   const [glossFile, setGlossFile] = useState<GlossFile | null>(null);
@@ -1249,7 +1352,7 @@ export function ExamRoom({
   // 译句模式：点卷面上的一句出这句的译文（不查词），右上角「译句」开关
   const [transMode, setTransMode] = useState(false);
   // 译句模式下点的那一句：译文直接插在卷面上这句下面
-  const [tSent, setTSent] = useState<{ page: number; sid: number; sentence: string } | null>(null);
+  const [tSent, setTSent] = useState<{ page: number; sid: number; sentence: string; extra?: { page: number; sid: number } | null } | null>(null);
   const transRef = useRef(transMode);
   transRef.current = transMode;
   // 换成笔记工具时收起查词、译句和选项
@@ -1284,11 +1387,16 @@ export function ExamRoom({
         gesture.touchLookupAt = Date.now();
         setOpenQ(null);
         setSent(null);
-        setHit({ word: data.w[k][0], sentence: data.s[data.w[k][5]] ?? "", rect: wordRect(n, data, k, pageScale(n)), page: n, index: k, nth: wordNth(data, k) });
+        const built = buildPaperWordHit(pages, n, k, pageScale(n));
+        setHitPairIndex(built.pairIndex);
+        setHitExtraSent(built.extraSent);
+        setHit(built.click);
         return;
       }
       // 点在卷面空白处：收起
       setHit(null);
+      setHitPairIndex(null);
+      setHitExtraSent(null);
       setSent(null);
       setOpenQ(null);
     },
@@ -1307,11 +1415,13 @@ export function ExamRoom({
         const data = pages[n - 1];
         const k = wordAt(data.w, (cx - r.left) / pageScale(n), (cy - r.top) / pageScale(n));
         const sid = k >= 0 ? data.w[k][5] : -1;
-        const sentence = data.s[sid];
-        if (!sentence) return false;
+        if (sid < 0 || !data.s[sid]) return false;
+        const { sentence, extra } = resolvePaperSentence(pages, n, sid);
         setOpenQ(null);
         setHit(null);
-        setTSent({ page: n, sid, sentence });
+        setHitPairIndex(null);
+        setHitExtraSent(null);
+        setTSent({ page: n, sid, sentence, extra });
         return true;
       }
       return false;
@@ -1656,14 +1766,30 @@ export function ExamRoom({
   }, []);
   // 查词是词旁边的小卡片，不占底部条：卷面上点的词照旧收起选项条和译句；
   // 解析、听力原文里点的词只弹卡片，解析、原文都留着
-  const showWord = useCallback((h: WordClick | null) => {
-    if (!h || h.page != null) {
-      setOpenQ(null);
-      setSent(null);
-    }
-    setHit(h);
+  const showWord = useCallback(
+    (h: WordClick | null) => {
+      if (!h || h.page != null) {
+        setOpenQ(null);
+        setSent(null);
+      }
+      if (h && h.page != null && h.index != null && pages) {
+        const built = buildPaperWordHit(pages, h.page, h.index, pageScale(h.page));
+        setHitPairIndex(built.pairIndex);
+        setHitExtraSent(built.extraSent);
+        setHit(built.click);
+        return;
+      }
+      setHitPairIndex(null);
+      setHitExtraSent(null);
+      setHit(h);
+    },
+    [pages, scale],
+  );
+  const closeWord = useCallback(() => {
+    setHit(null);
+    setHitPairIndex(null);
+    setHitExtraSent(null);
   }, []);
-  const closeWord = useCallback(() => setHit(null), []);
   // 查词卡片里"译整句"开着：卷面上这句淡黄底
   const [cardTrans, setCardTrans] = useState(false);
   // 卡片跟着词走：卷面上的词按坐标现量（卷面滚动、缩放都会变），正文里的词量元素
@@ -1836,11 +1962,13 @@ export function ExamRoom({
       if (!transRef.current) return showWord(h);
       const data = h?.page != null && h.index != null ? pages?.[h.page - 1] : undefined;
       const sid = data && h?.index != null ? data.w[h.index]?.[5] : undefined;
-      const sentence = data && sid != null ? data.s[sid] : undefined;
-      if (!h || h.page == null || sid == null || !sentence) return setTSent(null);
+      if (!h || h.page == null || sid == null || !data?.s[sid] || !pages) return setTSent(null);
+      const { sentence, extra } = resolvePaperSentence(pages, h.page, sid);
       setHit(null);
+      setHitPairIndex(null);
+      setHitExtraSent(null);
       setOpenQ(null);
-      setTSent({ page: h.page, sid, sentence });
+      setTSent({ page: h.page, sid, sentence, extra });
     },
     [showWord, pages],
   );
@@ -2737,9 +2865,29 @@ export function ExamRoom({
                       hitCur={agentFlash?.page === firstPage + k ? agentFlash.range : curHit?.page === firstPage + k ? curHit.range : null}
                       longs={syntaxAt.byPage.get(firstPage + k)}
                       activeWord={hit?.page === firstPage + k ? hit.index : null}
-                      activeWords={hit?.page === firstPage + k ? phraseWords : null}
+                      activeWords={
+                        hit?.page === firstPage + k
+                          ? phraseWords && hitPairIndex != null
+                            ? [...phraseWords, hitPairIndex]
+                            : (phraseWords ?? (hitPairIndex != null ? [hitPairIndex] : null))
+                          : null
+                      }
                       transLine={tSent?.page === firstPage + k ? transLine : null}
-                      sentence={tSent?.page === firstPage + k ? tSent.sid : sent?.page === firstPage + k ? sent.sid : cardTrans && hit?.page === firstPage + k && hit.index != null ? (p.w[hit.index]?.[5] ?? null) : null}
+                      sentence={
+                        tSent?.page === firstPage + k
+                          ? tSent.sid
+                          : tSent?.extra?.page === firstPage + k
+                            ? tSent.extra.sid
+                            : sent?.page === firstPage + k
+                              ? sent.sid
+                              : sent?.extra?.page === firstPage + k
+                                ? sent.extra.sid
+                                : cardTrans && hit?.page === firstPage + k && hit.index != null
+                                  ? (p.w[hit.index]?.[5] ?? null)
+                                  : cardTrans && hitExtraSent?.page === firstPage + k
+                                    ? hitExtraSent.sid
+                                    : null
+                      }
                       hintId={firstHint}
                       flags={flags}
                       struck={struck}

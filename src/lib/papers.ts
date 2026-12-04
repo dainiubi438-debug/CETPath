@@ -1,3 +1,5 @@
+import { PAPER_DATA_VER } from "./trans";
+
 /** 试卷数据格式，详见 docs/试卷数据格式.md */
 export type ExamId = "kaoyan1" | "kaoyan2" | "cet4" | "cet6" | "ielts-a" | "ielts-gt";
 
@@ -291,17 +293,18 @@ export const peekPaper = (id: string) => paperLoaded.get(id);
 export function loadPaper(id: string): Promise<Paper> {
   if (!paperCache.has(id)) {
     // 解析层可能没有（还没整理过），拿不到就用试卷里自带的
-    const explain = fetch(`/papers/explain/${encodeURIComponent(id)}.json`)
+    const explain = fetch(`/papers/explain/${encodeURIComponent(id)}.json?v=${PAPER_DATA_VER}`)
       .then((r) => (r.ok ? (r.json() as Promise<ExplainFile>) : null))
       .catch(() => null);
-    const p = fetch(`/papers/${encodeURIComponent(id)}.json?v=2`).then(async (r) => {
+    const p = fetch(`/papers/${encodeURIComponent(id)}.json?v=${PAPER_DATA_VER}`).then(async (r) => {
       if (!r.ok) throw new Error(r.status === 404 ? "没有找到这套试卷" : `加载试卷失败：${r.status}`);
       const paper = (await r.json()) as Paper;
       if (SQUISH_FIXED_PDFS.has(paper.id) && paper.pdf?.src && !paper.pdf.src.includes("?")) {
         paper.pdf = { ...paper.pdf, src: `${paper.pdf.src}?v=2` };
       }
-      if (paper.pdf?.words && !paper.pdf.words.includes("?")) {
-        paper.pdf = { ...paper.pdf, words: `${paper.pdf.words}?v=4` };
+      if (paper.pdf?.words) {
+        const baseWords = paper.pdf.words.split("?")[0];
+        paper.pdf = { ...paper.pdf, words: `${baseWords}?v=${PAPER_DATA_VER}` };
       }
       const ex = await explain;
       if (ex) applyExplain(paper, ex);

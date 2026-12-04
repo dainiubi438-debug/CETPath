@@ -491,13 +491,19 @@ def _row(ws):
 
 
 def text_ok(lines):
-    """文字层能不能用：乱码页的字母/汉字占比很低，或者英文里几乎没有 the/and/ing 这样的常见片段"""
-    s = "".join(l["text"] for l in lines)
+    """文字层能不能用：乱码页的字母/汉字占比很低、英文单词里夹杂汉字乱码、叠字重影，或常见英文片段占比过低"""
+    s = " ".join(l["text"] for l in lines)
     chars = re.sub(r"\s", "", s)
     if len(chars) < 80:
         return False
     good = len(re.findall(r"[A-Za-z0-9一-鿿]", chars))
     if good / len(chars) < 0.75:
+        return False
+    # 英文词内部夹杂汉字乱码（如 "由is controve町"、"阳write"），直接判坏用本地 OCR 重识
+    if len(re.findall(r"[A-Za-z][\u4e00-\u9fff]|[\u4e00-\u9fff][A-Za-z]{2,}", s)) >= 3:
+        return False
+    # 叠字假粗体或双层重影（如 "For For this this part part"）
+    if len(re.findall(r"\b([A-Za-z]{2,})\s+\1\b", s)) >= 5:
         return False
     letters = re.sub(r"[^a-z]", "", s.lower())
     if len(letters) >= 200 and sum(letters.count(t) for t in ("the", "and", "ing", "tion", "ent")) / len(letters) < 0.012:

@@ -1,4 +1,4 @@
-import { sentenceKey } from "./trans.ts";
+import { PAPER_DATA_VER, sentenceKey } from "./trans.ts";
 
 /*
  * 长难句解析层 public/papers/syntax/<id>.json（scripts/build_syntax.py 生成，格式见 docs/设计任务-J轮-长难句.md）：
@@ -35,7 +35,7 @@ const cache = new Map<string, Promise<SyntaxFile | null>>();
 export function loadSyntax(paperId: string): Promise<SyntaxFile | null> {
   let p = cache.get(paperId);
   if (!p) {
-    p = fetch(`/papers/syntax/${encodeURIComponent(paperId)}.json`)
+    p = fetch(`/papers/syntax/${encodeURIComponent(paperId)}.json?v=${PAPER_DATA_VER}`)
       .then(async (r) => {
         if (!r.ok || !/json/i.test(r.headers.get("content-type") ?? "")) return null;
         const data = (await r.json()) as SyntaxFile;

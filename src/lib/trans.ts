@@ -7,6 +7,9 @@
  * 这个文件不引用别的模块，Node 能直接跑它的单测（src/lib/trans.test.mjs）。
  */
 
+/** 卷面 JSON / 词框 / 译文 / 解析统一数据版本号：更新数据后递增即可同时穿透浏览器磁盘缓存与 SW 缓存 */
+export const PAPER_DATA_VER = "20261204c";
+
 /** 句子规范化：只留小写字母和数字，中间一个空格 */
 export function normSentence(text: string): string {
   return text
@@ -44,7 +47,7 @@ const cache = new Map<string, Promise<TransFile | null>>();
 export function loadTrans(paperId: string): Promise<TransFile | null> {
   let p = cache.get(paperId);
   if (!p) {
-    p = fetch(`/papers/trans/${encodeURIComponent(paperId)}.json`)
+    p = fetch(`/papers/trans/${encodeURIComponent(paperId)}.json?v=${PAPER_DATA_VER}`)
       .then(async (r) => {
         if (!r.ok || !/json/i.test(r.headers.get("content-type") ?? "")) return null;
         const data = (await r.json()) as TransFile;
@@ -72,7 +75,7 @@ const glossCache = new Map<string, Promise<GlossFile | null>>();
 export function loadGloss(paperId: string): Promise<GlossFile | null> {
   let p = glossCache.get(paperId);
   if (!p) {
-    p = fetch(`/papers/gloss/${encodeURIComponent(paperId)}.json`)
+    p = fetch(`/papers/gloss/${encodeURIComponent(paperId)}.json?v=${PAPER_DATA_VER}`)
       .then(async (r) => {
         if (!r.ok || !/json/i.test(r.headers.get("content-type") ?? "")) return null;
         const data = (await r.json()) as GlossFile;

@@ -496,25 +496,30 @@ const WordLayer = memo(function WordLayer({
   };
   // 生词本里的词：词表变了才重新找
   const vocab = useMemo(() => (marks ? vocabHits(data.w.map((w) => w[0]), marks, data.w.map((w) => w[5])).hits : new Map<number, boolean>()), [data, marks]);
-  // 译句/查词译整句：独立绘制同行无缝衔接的淡黄底色带，既不漏掉句中生词/当前查词，也不覆盖生词蓝线与查词蓝框
+  // 译句/查词译整句：按行把同一行的连续词合并成单条无缝荧光色带（避免逐词 span 叠加产生竖向接缝），且不覆盖生词下划线与查词蓝框
   const sentSpans = useMemo(() => {
     if (sentence == null) return [];
     const sw = data.w.filter((w) => w[5] === sentence);
     if (!sw.length) return [];
     const sameRow = (a: (typeof sw)[number], b: (typeof sw)[number]) => {
-      if (b[1] < a[1] - 2 || b[1] - a[3] > 28) return false;
+      if (b[1] < a[1] - 2 || b[1] - a[3] > 32) return false;
       const ha = Math.max(1, a[4] - a[2]);
       const hb = Math.max(1, b[4] - b[2]);
-      return Math.min(a[4], b[4]) - Math.max(a[2], b[2]) > 0.45 * Math.min(ha, hb);
+      return Math.min(a[4], b[4]) - Math.max(a[2], b[2]) > 0.42 * Math.min(ha, hb);
     };
-    return sw.map((w, idx) => {
-      const prev = idx > 0 ? sw[idx - 1] : null;
-      const next = idx + 1 < sw.length ? sw[idx + 1] : null;
-      const joinL = prev && sameRow(prev, w);
-      const joinR = next && sameRow(w, next);
-      const left = joinL ? ((prev[3] + w[1]) / 2) * scale - 0.4 : w[1] * scale - 2;
-      const right = joinR ? ((w[3] + next[1]) / 2) * scale + 0.4 : w[3] * scale + 2.5;
-      return { left, top: w[2] * scale, width: Math.max(2, right - left), height: (w[4] - w[2]) * scale };
+    const rows: (typeof sw)[] = [];
+    for (const w of sw) {
+      const curRow = rows[rows.length - 1];
+      const prev = curRow?.[curRow.length - 1];
+      if (prev && sameRow(prev, w)) curRow.push(w);
+      else rows.push([w]);
+    }
+    return rows.map((row) => {
+      const left = row[0][1] * scale - 2;
+      const right = row[row.length - 1][3] * scale + 2.5;
+      const top = Math.min(...row.map((u) => u[2])) * scale;
+      const bottom = Math.max(...row.map((u) => u[4])) * scale;
+      return { left, top, width: Math.max(2, right - left), height: Math.max(2, bottom - top) };
     });
   }, [data, sentence, scale]);
   // 每个要画框的词：0 生词，1 查找命中，2 当前命中，3 正在查（后面的盖前面的）
