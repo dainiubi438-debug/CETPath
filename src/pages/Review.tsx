@@ -6,7 +6,7 @@ import type { Grade } from "ts-fsrs";
 import { db, type CardRow } from "@/lib/db";
 import { getRoots, type RootInfo } from "@/lib/roots";
 import { RootLine } from "@/components/RootLine";
-import { getEntry, loadBookMeta, phonetic, TAG_LABELS, translationLines, type BookInfo, type DictEntry } from "@/lib/dict";
+import { coreLines, getEntry, loadBookMeta, phonetic, TAG_LABELS, translationLines, type BookInfo, type DictEntry } from "@/lib/dict";
 import { buildQueue, LEVELS, memoryLevel, pendingCounts, previewIntervals, Rating, retrievability, reviewWord, State, type QueueItem } from "@/lib/learning";
 import { useMemory } from "@/lib/rootFamilies";
 import { phrasesOf } from "@/lib/phrases";
@@ -576,19 +576,30 @@ export function ReviewPage() {
                     ))}
                   </div>
                 )}
-                {entry.k && (
-                  <div className="rounded-[10px] bg-[var(--paper-50)] px-3.5 py-2.5 shadow-[inset_0_0_0_1px_var(--blue-line)]">
-                    <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px]">
-                      <span className="rounded-[4px] bg-[var(--blue-tint)] px-1.5 py-[1px] font-semibold text-[var(--blue)]">真题高频核心义</span>
-                      {entry.n ? <span className="text-[var(--ink-500)]">考过 {entry.n} 套真题</span> : null}
+                {entry.k ? (
+                  <div className="space-y-2.5">
+                    <div className="rounded-[10px] bg-[var(--paper-50)] px-3.5 py-3 shadow-[inset_0_0_0_1px_var(--blue-line)]">
+                      <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[12px]">
+                        <span className="rounded-[4px] bg-[var(--blue-tint)] px-1.5 py-[1px] font-semibold text-[var(--blue)]">真题高频核心义</span>
+                        {entry.n ? <span className="text-[var(--ink-500)]">考过 {entry.n} 套真题</span> : null}
+                      </div>
+                      <DefinitionLines lines={coreLines(entry, 3)} />
                     </div>
-                    <div className="text-[16.5px] font-medium leading-[1.6] text-[var(--ink)]">{entry.k}</div>
+                    {translationLines(entry).length > 1 && (
+                      <details key={item.word} className="group text-[13px]">
+                        <summary className="cursor-pointer list-none text-[var(--ink-500)] select-none hover:text-[var(--ink)] [&::-webkit-details-marker]:hidden">
+                          <span className="group-open:hidden">展开完整词典义项 ▾</span>
+                          <span className="hidden group-open:inline">收起完整词典义项 ▴</span>
+                        </summary>
+                        <div className="mt-2 rounded-[10px] bg-[var(--paper-50)] px-3.5 py-2.5">
+                          <DefinitionLines lines={translationLines(entry)} className="[&_dd]:text-[14.5px] [&_dd]:text-[var(--ink-700)]" />
+                        </div>
+                      </details>
+                    )}
                   </div>
-                )}
-                <div>
-                  {entry.k && <div className="mb-1 text-[12px] font-medium text-[var(--ink-500)]">完整词典义项</div>}
+                ) : (
                   <DefinitionLines lines={translationLines(entry)} />
-                </div>
+                )}
                 <MemoryLine card={card} next={grade !== null && intervals ? intervals[grade] : null} />
                 {roots && <RootLine info={roots} />}
                 <MemoryTree word={item.word} memory={memory} compact hideFormula />

@@ -91,7 +91,13 @@ export function SpellCard({ word, entry, mode, onResult }: { word: string; entry
     <div className="card card-raised relative px-6 pt-7 pb-6 text-center">
       {mode === "spell" ? (
         <>
-          <p className="mx-auto max-w-[440px] text-[17px] leading-7 text-[var(--ink)]">{entry === undefined ? "…" : meaning || "词典里没有这个词的释义"}</p>
+          {entry?.k && (
+            <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full bg-[var(--blue-tint)] px-2.5 py-0.5 text-[11.5px] font-semibold text-[var(--blue)]">
+              <span>真题核心义</span>
+              {entry.n ? <span className="font-normal text-[var(--ink-500)]">· {entry.n}套</span> : null}
+            </div>
+          )}
+          <p className="mx-auto max-w-[440px] text-[17px] font-medium leading-7 text-[var(--ink)]">{entry === undefined ? "…" : meaning || "词典里没有这个词的释义"}</p>
           <button type="button" onClick={() => void speak(answer)} className="mt-2 inline-flex h-10 items-center gap-2 rounded-full px-4 text-[var(--ink-500)] transition hover:bg-[var(--paper-100)] hover:text-[var(--ink)]" aria-label="发音">
             {entry && phonetic(entry) && <span className="font-[family-name:var(--font-mono)] text-[14px]">{phonetic(entry)}</span>}
             <SpeakerHigh className="size-5" />

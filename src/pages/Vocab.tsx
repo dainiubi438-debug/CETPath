@@ -3,7 +3,7 @@ import { sourceHref } from "@/lib/articles";
 import { Link, useSearchParams } from "react-router";
 import { BookBookmark, Brain, CaretDown, DownloadSimple, MagnifyingGlass, Plus, Printer, SpeakerHigh, Trash } from "@phosphor-icons/react";
 import { db, type CardRow, type VocabItem } from "@/lib/db";
-import { lookup, phonetic, shortTranslation, translationLines } from "@/lib/dict";
+import { coreLines, lookup, phonetic, shortTranslation, translationLines } from "@/lib/dict";
 import { addToVocab, isMastered, LEVELS, memoryLevel, removeFromVocab, setVocabMeaning, State, STATE_LABELS } from "@/lib/learning";
 import { LevelMeter, MemoryTree } from "@/components/MemoryTree";
 import { useMemory } from "@/lib/rootFamilies";
@@ -324,22 +324,31 @@ export function VocabPage() {
                       </form>
                     ) : (
                       <div className="space-y-2.5">
-                        {e?.k && (
-                          <div className="rounded-[10px] bg-white px-3.5 py-2.5 shadow-[inset_0_0_0_1px_var(--blue-line)]">
-                            <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px]">
-                              <span className="rounded-[4px] bg-[var(--blue-tint)] px-1.5 py-[1px] font-semibold text-[var(--blue)]">
-                                {it.meaning ? "自定核心释义" : "真题高频核心考义"}
-                              </span>
-                              {e.n ? <span className="text-[var(--ink-500)]">在本站 {e.n} 套真题中出现</span> : null}
+                        {e?.k ? (
+                          <>
+                            <div className="rounded-[10px] bg-white px-3.5 py-2.5 shadow-[inset_0_0_0_1px_var(--blue-line)]">
+                              <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[12px]">
+                                <span className="rounded-[4px] bg-[var(--blue-tint)] px-1.5 py-[1px] font-semibold text-[var(--blue)]">
+                                  {it.meaning ? "自定核心释义" : "真题高频核心考义"}
+                                </span>
+                                {e.n ? <span className="text-[var(--ink-500)]">在本站 {e.n} 套真题中出现</span> : null}
+                              </div>
+                              <DefinitionLines lines={coreLines(e, 3)} />
                             </div>
-                            <div className="text-[16px] font-medium leading-[1.6] text-[var(--ink)]">{e.k}</div>
-                          </div>
-                        )}
-                        {e && (
-                          <div>
-                            {e.k && <div className="mb-1 text-[12px] font-medium text-[var(--ink-500)]">完整词典义项</div>}
-                            <DefinitionLines lines={translationLines(e)} />
-                          </div>
+                            {translationLines(e).length > 1 && (
+                              <details className="group text-[13px]">
+                                <summary className="cursor-pointer list-none text-[var(--ink-500)] select-none hover:text-[var(--ink)] [&::-webkit-details-marker]:hidden">
+                                  <span className="group-open:hidden">展开完整词典义项 ▾</span>
+                                  <span className="hidden group-open:inline">收起完整词典义项 ▴</span>
+                                </summary>
+                                <div className="mt-2 rounded-[10px] bg-white px-3.5 py-2.5 shadow-[inset_0_0_0_1px_var(--line-soft)]">
+                                  <DefinitionLines lines={translationLines(e)} className="[&_dd]:text-[14.5px] [&_dd]:text-[var(--ink-700)]" />
+                                </div>
+                              </details>
+                            )}
+                          </>
+                        ) : (
+                          e && <DefinitionLines lines={translationLines(e)} />
                         )}
                         <button
                           type="button"
