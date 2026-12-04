@@ -377,7 +377,7 @@ def pretranslate():
         except Exception as e:  # noqa: BLE001
             print(aid, "失败", e, flush=True)
 
-def context_block(ctx: dict) -> str:
+def context_block(ctx: dict, is_followup: bool = False) -> str:
     parts = []
     if ctx.get("article"):
         parts.append(
@@ -388,9 +388,11 @@ def context_block(ctx: dict) -> str:
         if ctx.get("paperText"):
             parts.append("文章原文（标题在第一行）：\n" + str(ctx["paperText"])[:30000])
         if ctx.get("sentence"):
-            parts.append(f"正在看的句子：{str(ctx['sentence'])[:1200]}")
-        if ctx.get("word"):
+            parts.append(f"{'最初点开的句子锚点' if is_followup else '正在看的句子'}：{str(ctx['sentence'])[:1200]}")
+        if ctx.get("word") and not is_followup:
             parts.append(f"他点的词：{str(ctx['word'])[:60]}")
+        elif ctx.get("word") and is_followup:
+            parts.append(f"最初点开的词/短语锚点：{str(ctx['word'])[:60]}")
         return "\n".join(parts)
     if ctx.get("paper"):
         title = str(ctx["paper"])[:80]
@@ -402,7 +404,15 @@ def context_block(ctx: dict) -> str:
         elif "考研" in title:
             parts.append("这是考研英语的卷子：从考研的角度讲。")
     if ctx.get("sentence"):
-        parts.append(f"正在看的句子：{str(ctx['sentence'])[:1200]}")
+        if is_followup:
+            parts.append(
+                f"本段对话最初点开的句子锚点：{str(ctx['sentence'])[:1200]}"
+                + (f"（最初点的词/短语：{str(ctx['word'])[:60]}）" if ctx.get("word") else "")
+                + "\n【重要追问指引】当前是后续追问轮次。若学习者转向追问某道具体题目（如“第 46 题”“这道题怎么选”“为什么选 C”）、段落逻辑或其他句子，"
+                "请直接从下方『这套卷的原文（含全部文章、结构化题号与选项明细）』、『学习者此刻在卷面上的位置』与『作答记录』中读取完整题干、四个选项和原文段落精准作答（讲题调用 show_answer_map，讲篇章调用 show_logic_map），绝不可说看不到试卷或题目信息！"
+            )
+        else:
+            parts.append(f"正在看的句子：{str(ctx['sentence'])[:1200]}")
     if ctx.get("question") and not ctx.get("sentence"):
         parts.append("这次不是针对某个句子，是一般的备考问题。")
     if ctx.get("review") and ctx.get("reviewReady") is False:
@@ -410,7 +420,7 @@ def context_block(ctx: dict) -> str:
     elif ctx.get("review"):
         parts.append("这次是做完一套题后的复盘。作答数据（错题、没答和超时的题逐条列出）：\n" + str(ctx["review"])[:9000])
     if ctx.get("view"):
-        parts.append("学习者此刻在卷面上的位置：" + str(ctx["view"])[:300])
+        parts.append("学习者此刻在卷面上的位置（若他说“这道题”“这篇”“这段”优先结合此处判断）：" + str(ctx["view"])[:350])
     if ctx.get("marks"):
         parts.append("学习者在卷面上的标注（高亮、划线、便签）：\n" + str(ctx["marks"])[:3000])
     if ctx.get("ink"):
@@ -419,9 +429,9 @@ def context_block(ctx: dict) -> str:
             "被问到笔记时归纳成几条要点，别逐条照念：\n" + str(ctx["ink"])[:3000]
         )
     if ctx.get("paperText"):
-        parts.append("这套卷的原文（按页，从卷面文字层取；扫描卷可能有个别识别错字，按上下文理解）。问到某题时直接从这里找题目、选项和文章。每句一行，文章正文按卷面分好了段，标着〔第 N 段〕（每篇从 1 数，跨页接着数）；说“第几段”“第几句”、引用原文时都按这里的分段和分句来，别自己重新数：\n" + str(ctx["paperText"])[:40000])
-    if ctx.get("word"):
-        parts.append(f"他点的词：{str(ctx['word'])[:60]}（请结合该句语境调用 show_cards 展示语境义、常考义、搭配与同义替换，正文只用一句话点拨）")
+        parts.append("这套卷的原文与全部结构化题目明细（问到任何题号或“这道题”时，直接从这里读取文章、题干和 A/B/C/D 选项！正文标有〔第 N 段〕，引用原文或讲第几段时严格按此编号）：\n" + str(ctx["paperText"])[:48000])
+    if ctx.get("word") and not is_followup:
+        parts.append(f"他点的词/短语：{str(ctx['word'])[:60]}（请结合该句语境调用 show_cards 展示语境义、常考义、搭配与同义替换，正文只用一句话点拨）")
     if ctx.get("syntax"):
         parts.append(f"这句已有的结构解析（可参考，有错可以纠正）：{json.dumps(ctx['syntax'], ensure_ascii=False)[:2000]}")
     sc = str(ctx.get("scenario") or "")
@@ -1187,8 +1197,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400, {"error": "没有问题"})
         sys_msg = SYSTEM + f"\n\n今天是 {today()}。" + "\n\n## 关于这位学习者\n" + profile_block(data)
         last = next((str(t.get("content") or "") for t in reversed(turns) if t.get("role") == "user"), "")
+        user_turn_count = sum(1 for t in turns if t.get("role") == "user")
+        is_followup = user_turn_count >= 2
         c0 = data.get("context") or {}
-        if (isinstance(c0, dict) and c0.get("sentence")) or re.search(r"长难句|句子|这句|主干|结构|拆解|从句", last):
+        if (isinstance(c0, dict) and c0.get("sentence") and not c0.get("word") and not is_followup) or re.search(r"长难句|句子|这句|主干|结构|拆解|从句|语法树", last):
             sys_msg += LONG_GUIDE
         kind = cet_kind(last, c0 if isinstance(c0, dict) else {})
         if kind:
@@ -1199,7 +1211,7 @@ class Handler(BaseHTTPRequestHandler):
         kkind = kaoyan_kind(last, c0 if isinstance(c0, dict) else {})
         if kkind:
             sys_msg += "\n\n## 考研英语这类题怎么讲（名师方法，照这个思路讲，但不要提出处；回答格式仍按上面的要求，简短直接）\n" + KAOYAN_GUIDES[kkind]
-        ctx = context_block(data.get("context") or {})
+        ctx = context_block(data.get("context") or {}, is_followup=is_followup)
         if ctx:
             sys_msg += "\n\n" + ctx
         try:

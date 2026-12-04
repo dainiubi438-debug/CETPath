@@ -79,13 +79,22 @@ export function AgentSplit({
   }, [review]);
   const prefix = paperThread.id;
   const picked = sid ? chats?.find((c) => c.id === sid) : undefined;
+  // 无论从卷面点词/选短语/问单句发起，还是切回历史局部会话，始终继承当前整套试卷的原文、题干选项、作答进度与卷面标注，确保后续追问任何题目都不会失明
+  const withPaperCtx = (c: AgentThread["ctx"]): AgentThread["ctx"] => ({
+    ...paperThread.ctx,
+    ...c,
+    paperText: c.paperText || paperThread.ctx.paperText,
+    review: c.review || paperThread.ctx.review,
+    reviewReady: c.reviewReady ?? paperThread.ctx.reviewReady,
+    marks: c.marks || paperThread.ctx.marks,
+  });
   // 当前会话：卷面上刚问的那句 > 列表里选的 > 这套卷最近的整卷会话 > 新的整卷会话
   const thread: AgentThread = sentence
-    ? sentence
+    ? { id: sentence.id, ctx: withPaperCtx(sentence.ctx) }
     : sid
       ? sid.startsWith(prefix.slice(0, prefix.lastIndexOf(":") + 1)) // 这次作答（同一整卷/分节/重做）的会话总用最新的作答数据（交卷后前缀会变，旧会话也要看到对错和用时）；别的作答的会话用它存下的上下文
         ? { id: sid, ctx: paperThread.ctx }
-        : { id: sid, ctx: picked?.ctx ?? paperThread.ctx }
+        : { id: sid, ctx: picked?.ctx ? withPaperCtx(picked.ctx) : paperThread.ctx }
       : {
           id: chats?.find((c) => c.id.startsWith(prefix))?.id ?? prefix,
           ctx: paperThread.ctx,

@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { choiceStems, marksSummary, paperText, progressSummary, reviewSummary, useAgentEnabled } from "@/lib/agent";
+import { choiceStems, marksSummary, paperQuestionsIndex, paperText, progressSummary, reviewSummary, useAgentEnabled } from "@/lib/agent";
 import { goBack } from "@/lib/nav";
 import { inkNotes } from "@/lib/ink";
 import type { AgentThread } from "./AgentPanel";
@@ -2033,8 +2033,13 @@ export function ExamRoom({
         : null,
     [tSent, tText?.text, tText?.ready, aiOn, askAI],
   );
-  // 右下角 Agent 默认聊整套卷：交卷后（练习模式选完就判）给它每题作答、对错和用时，交卷前只给进度
+  // 右下角 Agent 默认聊整套卷：交卷后（练习模式选完就判）给它每题作答、对错和用时，交卷前只给进度；同时附上结构化题号与选项索引
   const reviewReady = submitted || practice;
+  const fullPaperText = useMemo(() => {
+    const raw = paperText(pages, 34000, choiceStems(paper));
+    const qIdx = paperQuestionsIndex(paper, 14000);
+    return [raw, qIdx ? `=== 本卷结构化题号与选项明细 ===\n${qIdx}` : ""].filter(Boolean).join("\n\n");
+  }, [pages, paper]);
   const paperThread = useMemo<AgentThread>(
     () => ({
       id: `paper:${attemptKey}:${attempt?.submittedAt ?? 0}`,
@@ -2043,11 +2048,11 @@ export function ExamRoom({
         sentence: "",
         reviewReady,
         review: reviewReady ? reviewSummary(paper, answers, questionSec, limits, attempt?.sectionSec) : progressSummary(paper, answers),
-        paperText: paperText(pages, undefined, choiceStems(paper)),
+        paperText: fullPaperText,
         marks: marksSummary(marksRaw),
       },
     }),
-    [paper, attemptKey, attempt?.submittedAt, attempt?.sectionSec, reviewReady, answers, questionSec, limits, pages, marksRaw],
+    [paper, attemptKey, attempt?.submittedAt, attempt?.sectionSec, reviewReady, answers, questionSec, limits, fullPaperText, marksRaw],
   );
   // 长难句按卷面顺序：解析条上"上一句 / 下一句"和"第一篇 3/5"
   const synOrder = useMemo(() => [...syntaxAt.at.keys()], [syntaxAt]); // Map 按卷面顺序插入；Object.keys 会把纯数字键提前

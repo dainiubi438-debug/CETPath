@@ -24,16 +24,24 @@ import { Tip } from "@/components/overlay";
 import { PixelIcon } from "@/components/PixelIcon";
 import { Stamp } from "@/components/paper-ui";
 import { SpellCard } from "@/review/SpellCard";
+import { ActiveQuizCard } from "@/review/ActiveQuizCard";
 import { WordContext } from "@/review/WordContext";
 import { ShutterSession } from "@/review/ShutterSession";
 import { fragileExtra, shutterQuota } from "@/review/shutter";
 import { MethodPicker, ShutterStart } from "@/review/ShutterStart";
+import { getExamExample, type ExamExample } from "@/lib/wordQuiz";
 
 const MODES: { value: ReviewMode; label: string }[] = [
-  { value: "recognize", label: "认读" },
+  { value: "quiz", label: "实测" },
+  { value: "recognize", label: "自评" },
   { value: "spell", label: "拼写" },
   { value: "dictation", label: "听写" },
 ];
+
+type SessionQueueItem = QueueItem & {
+  stage?: "en2zh" | "cloze";
+  scored?: boolean;
+};
 
 function formatInterval(ms: number) {
   const min = Math.max(1, Math.round(ms / 60_000));
@@ -145,9 +153,18 @@ function StartScreen({ onStart }: { onStart: (method: MemoryMethod) => void }) {
                     </Link>
                   ) : (
                     <>
-                      <Tip label={settings.reviewMode === "recognize" ? "快捷键：1 不认识 · 2 模糊 · 3 认识 · 空格 下一个 · V 发音" : "回车核对 · 一次拼对算认识，错过算模糊，看答案算不认识"} side="top">
+                      <Tip
+                        label={
+                          settings.reviewMode === "quiz"
+                            ? "数字键 1–4 选考义 · 0/空格 看拆解 · 错词 4 词后自动切换反向挖空复测"
+                            : settings.reviewMode === "recognize"
+                              ? "快捷键：1 不认识 · 2 模糊 · 3 认识 · 空格 下一个 · V 发音"
+                              : "回车核对 · 一次拼对算认识，错过算模糊，看答案算不认识"
+                        }
+                        side="top"
+                      >
                         <Button variant="primary" size="lg" onClick={() => onStart("flash")} disabled={total === 0}>
-                          {total === 0 ? "今天的任务完成了" : `开始背（${total}）`}
+                          {total === 0 ? "今天的任务完成了" : `开始闯关（${total}）`}
                         </Button>
                       </Tip>
                       <Segmented label="复习方式" value={settings.reviewMode} options={MODES} onChange={(v) => void setSetting("reviewMode", v)} />
@@ -371,13 +388,14 @@ function DoneScreen({ stats, onMore }: { stats: SessionStats; onMore: () => void
 
 export function ReviewPage() {
   const settings = useSettings();
-  const [queue, setQueue] = useState<QueueItem[] | null>(null);
+  const [queue, setQueue] = useState<SessionQueueItem[] | null>(null);
   const [idx, setIdx] = useState(0);
   const [phase, setPhase] = useState<"front" | "back">("front");
   const [grade, setGrade] = useState<Grade | null>(null);
   const [entry, setEntry] = useState<DictEntry | null | undefined>(undefined);
   const [roots, setRoots] = useState<RootInfo | null>(null);
   const [phrase, setPhrase] = useState<string | null>(null);
+  const [examEx, setExamEx] = useState<ExamExample | null>(null);
   // 提示阶梯：0 没提示；1 给拆法（pre · dict）或一个短语；2 再给每块的意思
   const [hint, setHint] = useState(0);
   const memory = useMemory();
@@ -387,9 +405,24 @@ export function ReviewPage() {
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(false);
   // 这一轮怎么考：开始时定下来，中途改设置不影响
-  const [mode, setMode] = useState<ReviewMode>("recognize");
+  const [mode, setMode] = useState<ReviewMode>("quiz");
   const [method, setMethod] = useState<MemoryMethod>("flash");
-  const spelling = mode !== "recognize";
+  const spelling = mode === "spell" || mode === "dictation";
+  const quizzing = mode === "quiz";
+
+  // 一次性平滑升级：将早期默认停留在纯自评 recognize 的用户切换到三阶实测 quiz（用户仍可随时手动切回自评）
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("yz.quizModeDefaultV1") !== "1") {
+        localStorage.setItem("yz.quizModeDefaultV1", "1");
+        void getSettings().then((s) => {
+          if (s.reviewMode === "recognize") void setSetting("reviewMode", "quiz");
+        });
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   const item = queue?.[idx];
   const sources = useLiveQuery(async () => (item ? ((await db.vocab.get(item.word))?.sources ?? []) : []), [item?.word]);
@@ -399,38 +432,48 @@ export function ReviewPage() {
     setMode((await getSettings()).reviewMode);
     setQueue(null);
     const q = await buildQueue(extraNew);
-    setQueue(q);
+    setQueue(q.map((it) => ({ ...it, stage: "en2zh", scored: false })));
     setIdx(0);
     setPhase("front");
     setGrade(null);
   }, []);
 
-  // 载入当前词的释义和卡片，并预取下一个词
+  // 载入当前词的释义、词根、精选真题例句和卡片，并预取下一个词
   useEffect(() => {
     if (!item) return;
     let cancelled = false;
     setEntry(undefined);
     setRoots(null);
     setPhrase(null);
+    setExamEx(null);
     setHint(0);
-    Promise.all([getEntry(item.word), db.cards.get(item.word), getRoots(item.word), phrasesOf(item.word, 1).catch(() => [])]).then(([e, c, r, ph]) => {
+    Promise.all([
+      getEntry(item.word),
+      db.cards.get(item.word),
+      getRoots(item.word),
+      phrasesOf(item.word, 1).catch(() => []),
+      getExamExample(item.word),
+    ]).then(([e, c, r, ph, ex]) => {
       if (cancelled) return;
       setEntry(e ?? null);
       setRoots(r);
       setPhrase(ph[0]?.phrase ?? null);
+      setExamEx(ex);
       setCard(c);
-      // 拼写不自动读（读了就等于告诉你怎么拼）；听写由拼写卡自己读
-      if (e && settings.autoSpeak && !spelling) speak(e.w);
+      // 拼写与二阶反向选词正面不自动读（读了就漏底牌）；其余正面读出语音加深听觉编码
+      const isClozeFront = quizzing && item.stage === "cloze";
+      if (e && settings.autoSpeak && !spelling && !isClozeFront) speak(e.w);
     });
     const next = queue?.[idx + 1];
     if (next) {
       void getEntry(next.word);
       void getRoots(next.word);
+      void getExamExample(next.word);
     }
     return () => {
       cancelled = true;
     };
-  }, [item, idx, queue, settings.autoSpeak, spelling]);
+  }, [item, idx, queue, settings.autoSpeak, spelling, quizzing]);
 
   const intervals = useMemo(() => (item ? previewIntervals(card) : null), [item, card]);
 
@@ -443,28 +486,41 @@ export function ReviewPage() {
   const next = useCallback(async () => {
     if (!item || grade === null || busy || !queue) return;
     setBusy(true);
-    const updated = await reviewWord(item, grade);
-    setStats((s) => ({ done: s.done + 1, fresh: s.fresh + (item.isNew ? 1 : 0), again: s.again + (grade === Rating.Again ? 1 : 0) }));
-    // 短期内还要再看的词（学习步骤），插回本轮队列稍后的位置
     let q = queue;
-    if (updated.due - Date.now() < 20 * 60_000) {
+    if (!item.scored) {
+      const updated = await reviewWord(item, grade);
+      setStats((s) => ({ done: s.done + 1, fresh: s.fresh + (item.isNew ? 1 : 0), again: s.again + (grade === Rating.Again ? 1 : 0) }));
+      if (quizzing) {
+        // 三阶闭环：一阶选错/没印象，或新词犹豫，4 张卡后强制进入「二阶反向语境挖空选词」，破除短期视觉假熟
+        if (grade === Rating.Again || (item.isNew && grade === Rating.Hard)) {
+          q = [...queue];
+          q.splice(Math.min(q.length, idx + 5), 0, { ...item, isNew: false, stage: "cloze", scored: true });
+          setQueue(q);
+        }
+      } else if (updated.due - Date.now() < 20 * 60_000) {
+        q = [...queue];
+        const again: SessionQueueItem = { ...item, isNew: false, scored: false };
+        q.splice(Math.min(q.length, idx + 5), 0, again);
+        setQueue(q);
+      }
+    } else if (quizzing && grade === Rating.Again) {
+      // 二阶反向选词仍然答错：隔 3 张卡继续回炉，直到真正反向提取通过才放行
       q = [...queue];
-      const again: QueueItem = { ...item, isNew: false };
-      q.splice(Math.min(q.length, idx + 5), 0, again);
+      q.splice(Math.min(q.length, idx + 4), 0, { ...item, isNew: false, stage: "cloze", scored: true });
       setQueue(q);
     }
     setIdx(idx + 1);
     setPhase("front");
     setGrade(null);
     setBusy(false);
-  }, [item, grade, busy, queue, idx]);
+  }, [item, grade, busy, queue, idx, quizzing]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!item || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === "v" || e.key === "V") speak(item.word);
-      if ((e.key === "h" || e.key === "H") && phase === "front" && !spelling) setHint((h) => Math.min(2, h + 1));
-      if (phase === "front" && spelling) return; // 拼写、听写靠拼对拼错评分
+      if ((e.key === "h" || e.key === "H") && phase === "front" && !spelling && !quizzing) setHint((h) => Math.min(2, h + 1));
+      if (phase === "front" && (spelling || quizzing)) return; // 实测、拼写、听写正面由各自组件接管键盘评判
       if (phase === "front") {
         if (e.key === "1") rate(Rating.Again);
         if (e.key === "2") rate(Rating.Hard);
@@ -508,6 +564,19 @@ export function ReviewPage() {
 
   const progress = idx / queue.length;
   const gradeInfo = GRADES.find((g) => g.grade === grade) ?? (grade === Rating.Easy ? { label: "太简单" } : null);
+  const activeExample: ExamExample | null =
+    sources && sources.length > 0
+      ? {
+          s: sources[0].sentence,
+          z: examEx && examEx.s === sources[0].sentence ? examEx.z : "",
+          p: sources[0].paperTitle,
+          f: item.word,
+        }
+      : examEx;
+  const willLoopCloze =
+    quizzing &&
+    ((!item.scored && (grade === Rating.Again || (item.isNew && grade === Rating.Hard))) ||
+      (item.scored && grade === Rating.Again));
 
   return (
     <div className="mx-auto flex min-h-[calc(100dvh-4rem)] max-w-xl flex-col">
@@ -524,7 +593,7 @@ export function ReviewPage() {
       </div>
 
       {/* 拼写、听写的输入框放在上半屏，平板弹出键盘也不会被挡住 */}
-      <div className={cn("flex flex-1 flex-col py-8", spelling && phase === "front" ? "justify-start pt-[min(10vh,72px)]" : "justify-center")}>
+      <div className={cn("flex flex-1 flex-col py-6", spelling && phase === "front" ? "justify-start pt-[min(10vh,72px)]" : "justify-center")}>
         {spelling && phase === "front" ? (
           <SpellCard
             word={item.word}
@@ -535,6 +604,22 @@ export function ReviewPage() {
               setPhase("back");
             }}
           />
+        ) : quizzing && phase === "front" && entry ? (
+          <ActiveQuizCard
+            word={item.word}
+            entry={entry}
+            roots={roots}
+            example={activeExample}
+            isNew={item.isNew}
+            stage={item.stage ?? "en2zh"}
+            roundSalt={idx}
+            onResult={(g) => {
+              setGrade(g);
+              setPhase("back");
+            }}
+          />
+        ) : quizzing && phase === "front" && entry === undefined ? (
+          <LoadingBlock text="正在加载词条…" />
         ) : (
           /* 单词卡：一张抬起的白纸，大字衬线英文 + 音标 + 发音 */
           <div className="card card-raised relative px-6 pt-8 pb-7 text-center [container-type:inline-size]">
@@ -554,16 +639,26 @@ export function ReviewPage() {
           </div>
         )}
 
-        {/* 真题原句：认读的正面也显示，用语境帮助回忆；翻到背面后和其余原句一起列出 */}
-        {!spelling && phase === "front" && sources && sources.length > 0 && (
+        {/* 真题原句：自评模式的正面也显示（优先个人生词原句，无则用全库精选真题句），用语境帮助回忆 */}
+        {!spelling && !quizzing && phase === "front" && activeExample && (
           <div className="well mt-4 px-4 py-3">
-            <HighlightSentence sentence={sources[0].sentence} word={item.word} className="serif text-[15px] leading-relaxed" />
-            <div className="mt-1 text-[13px] text-[var(--ink-500)]">—— {sources[0].paperTitle}</div>
+            <HighlightSentence sentence={activeExample.s} word={activeExample.f || item.word} className="serif text-[15px] leading-relaxed" />
+            <div className="mt-1 text-[13px] text-[var(--ink-500)]">—— {activeExample.p}</div>
           </div>
         )}
 
         {phase === "back" && (
           <div className="card animate-pop mt-4 p-5">
+            {willLoopCloze && (
+              <div className="mb-3 flex items-center justify-between gap-2 rounded-[9px] bg-[#fff6e5] px-3 py-2 text-[12.5px] font-medium text-[#a85806] ring-1 ring-[#f3d49b]">
+                <span>已排入稍后「二阶反向语境挖空选词」回炉复测，直到双向锁死</span>
+              </div>
+            )}
+            {item.scored && grade !== Rating.Again && (
+              <div className="mb-3 flex items-center gap-2 rounded-[9px] bg-[#ecf9f2] px-3 py-2 text-[12.5px] font-semibold text-[#0e6239] ring-1 ring-[#a9e4c5]">
+                <span>✓ 二阶反向语境复测通过，本轮闭环掌握</span>
+              </div>
+            )}
             {entry === null && <p className="text-[14px] text-[var(--ink-500)]">词典里没有这个词的释义。</p>}
             {entry && (
               <div className="space-y-3">
@@ -600,18 +695,29 @@ export function ReviewPage() {
                 ) : (
                   <DefinitionLines lines={translationLines(entry)} />
                 )}
-                <MemoryLine card={card} next={grade !== null && intervals ? intervals[grade] : null} />
+                {!item.scored && <MemoryLine card={card} next={grade !== null && intervals ? intervals[grade] : null} />}
                 {roots && <RootLine info={roots} />}
                 <MemoryTree word={item.word} memory={memory} compact hideFormula />
                 <Forms entry={entry} />
               </div>
             )}
-            <WordContext word={item.word} sources={sources ?? []} entry={entry} />
+            {sources && sources.length > 0 ? (
+              <WordContext word={item.word} sources={sources} entry={entry} />
+            ) : activeExample ? (
+              <div className="mt-4 border-t border-[var(--line-soft)] pt-3.5">
+                <div className="mb-1.5 text-[12px] font-semibold text-[var(--ink-500)]">历年真题原句锚点</div>
+                <div className="rounded-[10px] bg-[var(--paper-50)] px-3.5 py-2.5 ring-1 ring-[var(--line-soft)]">
+                  <HighlightSentence sentence={activeExample.s} word={activeExample.f || item.word} className="serif text-[15px] leading-[1.65] text-[var(--ink)]" />
+                  {activeExample.z && <p className="mt-1 text-[13.5px] leading-relaxed text-[var(--ink-700)]">{activeExample.z}</p>}
+                  <div className="mt-1 text-[12px] text-[var(--ink-500)]">—— {activeExample.p}</div>
+                </div>
+              </div>
+            ) : null}
           </div>
         )}
       </div>
 
-      <div className={cn("sticky bottom-0 bg-[var(--paper)] pt-2 pb-[max(1rem,env(safe-area-inset-bottom))]", spelling && phase === "front" && "hidden")}>
+      <div className={cn("sticky bottom-0 bg-[var(--paper)] pt-2 pb-[max(1rem,env(safe-area-inset-bottom))]", (spelling || quizzing) && phase === "front" && "hidden")}>
         {phase === "front" ? (
           <>
             <div className="grid grid-cols-3 gap-2">

@@ -45,7 +45,7 @@ export interface PenPreset {
   nib?: PenNib;
 }
 
-export type ReviewMode = "recognize" | "spell" | "dictation";
+export type ReviewMode = "quiz" | "recognize" | "spell" | "dictation";
 export type MemoryMethod = "flash" | "shutter";
 
 export interface FocusBand {
@@ -77,7 +77,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ],
   twoUpPages: false,
   pinToolbar: false,
-  reviewMode: "recognize",
+  reviewMode: "quiz",
   memoryMethod: "flash",
   shutterDailyNew: 100,
   shutterSince: null,

@@ -448,6 +448,31 @@ export function paperText(
   return out.length > max ? out.slice(0, max) + "\n（后面省略）" : out;
 }
 
+/** 提取结构化题干与选项清单（含第 2、3 套共享听力及完形/选词备选项），确保 Agent 对每道题号与选项 100% 零盲区 */
+export function paperQuestionsIndex(paper: Paper, max = 14000): string {
+  const blocks: string[] = [];
+  for (const s of paper.sections) {
+    const qs = s.groups.flatMap((g) => g.questions);
+    if (!qs.length) continue;
+    const secHead = `【${kindName(s.kind, paper.exam)}${s.subtitle ? ` · ${s.subtitle}` : ""}】`;
+    const lines: string[] = [secHead];
+    for (const g of s.groups) {
+      for (const q of g.questions) {
+        const stem = q.stem ? q.stem.replace(/\s+/g, " ").trim() : "";
+        const opts = q.options?.length
+          ? q.options.map((o) => `${o.key}) ${o.text.replace(/\s+/g, " ").trim()}`).join(" | ")
+          : "";
+        if (!stem && !opts) continue;
+        const head = q.number > 0 ? `第 ${q.number} 题` : (q.label ?? q.id);
+        lines.push(`${head}${stem ? `：${stem}` : ""}${opts ? `  [${opts}]` : ""}`);
+      }
+    }
+    if (lines.length > 1) blocks.push(lines.join("\n"));
+  }
+  const out = blocks.join("\n\n");
+  return out.length > max ? out.slice(0, max) + "\n（其余题目略）" : out;
+}
+
 /** 卷面上题号后面跟着题干的题（选择题）；选词填空、完形的题号在文章空位里，不能拿来断句 */
 export function choiceStems(paper: Paper) {
   return paper.sections

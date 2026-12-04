@@ -147,9 +147,10 @@ function followUpChips(
   if (names.has("show_cards")) {
     return [
       ...(ctx.sentence ? ["把原句拆成可视化语法树"] : []),
+      ...(hasPaperPages ? ["结合这段讲讲对应题目怎么定位排除"] : []),
       "把这些词全部加进生词本",
       "看它在阅读选项里的常见替换词",
-    ].slice(0, 3);
+    ].slice(0, 4);
   }
   if (names.has("show_writing_review")) {
     return [
