@@ -238,11 +238,6 @@ export function VocabPage() {
             const expanded = open === it.word;
             const fresh = it.addedAt >= todayStart;
             const coreText = e ? shortTranslation(e) : "";
-            const firstCtxSense = it.sources.find((s) => s.sense?.trim())?.sense?.trim() ?? "";
-            const showExtraCtx =
-              firstCtxSense &&
-              coreText &&
-              !coreText.includes(firstCtxSense.replace(/^[a-z.]+\s*/i, ""));
             return (
               <div key={it.word} className="relative">
                 {/* 今天刚加的：左边一道荧光黄 */}
@@ -257,22 +252,19 @@ export function VocabPage() {
                           <span className="rounded-[4px] bg-[var(--paper-100)] px-1.5 py-[1px] text-[11px] font-medium text-[var(--ink-700)]">
                             自定释义
                           </span>
+                        ) : e?.ctx ? (
+                          <span className="rounded-[4px] bg-[var(--blue-tint)] px-1.5 py-[1px] text-[11px] font-semibold text-[var(--blue)]">
+                            语境释义{e.n ? ` · ${e.n}套` : ""}
+                          </span>
                         ) : e?.k ? (
                           <span className="rounded-[4px] bg-[var(--blue-tint)] px-1.5 py-[1px] text-[11px] font-semibold text-[var(--blue)]">
-                            真题核心义{e.n ? ` · ${e.n}套` : ""}
+                            常见释义{e.n ? ` · ${e.n}套` : ""}
                           </span>
                         ) : null}
                       </div>
                       <div className="mt-0.5 truncate text-[13.5px] text-[var(--ink)]">
                         {e ? (
-                          <>
-                            <span className="font-medium">{coreText}</span>
-                            {showExtraCtx && (
-                              <span className="ml-2 text-[12.5px] text-[var(--ink-500)]">
-                                （原句考义：{firstCtxSense}）
-                              </span>
-                            )}
-                          </>
+                          <span className="font-medium">{coreText}</span>
                         ) : e === null ? (
                           <span className="text-[var(--ink-500)]">（词典里没有释义）</span>
                         ) : (
@@ -329,7 +321,7 @@ export function VocabPage() {
                             <div className="rounded-[10px] bg-white px-3.5 py-2.5 shadow-[inset_0_0_0_1px_var(--blue-line)]">
                               <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[12px]">
                                 <span className="rounded-[4px] bg-[var(--blue-tint)] px-1.5 py-[1px] font-semibold text-[var(--blue)]">
-                                  {it.meaning ? "自定核心释义" : "真题高频核心考义"}
+                                  {it.meaning ? "自定常用释义" : e.ctx ? "语境释义 · 常见释义" : "真题常见释义"}
                                 </span>
                                 {e.n ? <span className="text-[var(--ink-500)]">在本站 {e.n} 套真题中出现</span> : null}
                               </div>

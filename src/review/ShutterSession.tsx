@@ -110,8 +110,6 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
   const [peeked, setPeeked] = useState<Set<string>>(new Set());
   const [marked, setMarked] = useState<Set<string>>(new Set());
   const [recorded, setRecorded] = useState<Set<string>>(new Set());
-  const [groupStumbled, setGroupStumbled] = useState<QueueItem[]>([]);
-  const [reverseStage, setReverseStage] = useState(false);
   const [extra, setExtra] = useState(0);
   const [allDone, setAllDone] = useState(false);
   const [summary, setSummary] = useState({ total: 0, stumbled: 0 });
@@ -135,8 +133,6 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
     setPeeked(new Set());
     setMarked(new Set());
     setRecorded(new Set());
-    setGroupStumbled([]);
-    setReverseStage(false);
     setHide("zh");
     setAllDone(paged.length === 0);
     setSummary({ total: queue.length, stumbled: 0 });
@@ -177,10 +173,9 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
 
   const advanceRoundOrPage = async () => {
     // 第 1 轮结束时把每个词的初检结果记入 FSRS（后续轮次是当场强化清零，不重复刷卡）
-    let currentStumbled = groupStumbled;
-    if (roundHistory.length === 1 && !reverseStage) {
+    if (roundHistory.length === 1) {
       const nextRec = new Set(recorded);
-      const stumblesList: QueueItem[] = [];
+      let missCount = 0;
       for (const item of activeRows) {
         if (nextRec.has(item.word)) continue;
         nextRec.add(item.word);
@@ -191,19 +186,15 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
           : isPeek
             ? Rating.Hard
             : Rating.Good;
-        if (isMiss || isPeek) {
-          stumblesList.push(item);
-        }
         if (isMiss) {
+          missCount++;
           void addFragility(item.word);
         }
         void reviewWord(item, rating);
       }
       setRecorded(nextRec);
-      currentStumbled = stumblesList;
-      setGroupStumbled(stumblesList);
-      if (stumblesList.length > 0) {
-        setSummary((s) => ({ ...s, stumbled: s.stumbled + stumblesList.filter((x) => marked.has(x.word)).length }));
+      if (missCount > 0) {
+        setSummary((s) => ({ ...s, stumbled: s.stumbled + missCount }));
       }
     }
 
@@ -217,28 +208,12 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
       setRoundHistory((h) => [...h, shuffled.length]);
       setMarked(new Set());
       setPeeked(new Set());
-      if (hide === "none") setHide(reverseStage ? "en" : "zh");
+      if (hide === "none") setHide("zh");
       window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
 
-    // 关键记忆升级：本组只要有标红或偷看过的弱词，正向清零后必须自动走一轮「遮单词 · 看考义想英文」反向锁死，破除假熟！
-    if (!reverseStage && currentStumbled.length > 0) {
-      const revRows =
-        currentStumbled.length >= 3
-          ? shuffleAvoid(currentStumbled, activeRows.slice(-2))
-          : currentStumbled;
-      setReverseStage(true);
-      setHide("en");
-      setActiveRows(revRows);
-      setRoundHistory((h) => [...h, revRows.length]);
-      setMarked(new Set());
-      setPeeked(new Set());
-      window.scrollTo({ top: 0, behavior: "smooth" });
-      return;
-    }
-
-    // 当前组双向已清零，翻到下一组
+    // 当前组已清零，翻到下一组
     const nextIdx = pageIdx + 1;
     if (nextIdx >= pages.length) {
       setAllDone(true);
@@ -261,8 +236,6 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
     setPageIdx(nextIdx);
     setActiveRows(nextPage);
     setRoundHistory([nextPage.length]);
-    setGroupStumbled([]);
-    setReverseStage(false);
     setMarked(new Set());
     setPeeked(new Set());
     setHide("zh");
@@ -322,15 +295,8 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
           </span>
 
           {roundHistory.length > 1 && (
-            <span
-              className={cn(
-                "num rounded-full px-2.5 py-1 text-[12px] font-semibold",
-                reverseStage
-                  ? "bg-[#fff3dc] text-[#b56109] ring-1 ring-[#f2d08b]"
-                  : "bg-[var(--blue-tint)] text-[var(--blue)]",
-              )}
-            >
-              {reverseStage ? `反向看义想词 · ${activeRows.length} 词` : roundHistory.join(" → ")}
+            <span className="num rounded-full bg-[var(--blue-tint)] px-2.5 py-1 text-[12px] font-semibold text-[var(--blue)]">
+              {roundHistory.join(" → ")}
             </span>
           )}
         </div>
@@ -515,11 +481,6 @@ export function ShutterSession({ onExit }: { onExit: () => void }) {
             {marked.size > 0 ? (
               <>
                 <span>过下一轮 ({marked.size})</span>
-                <ArrowRight className="size-3.5" weight="bold" />
-              </>
-            ) : !reverseStage && (roundHistory.length === 1 ? peeked.size > 0 : groupStumbled.length > 0) ? (
-              <>
-                <span>进反向看义锁死</span>
                 <ArrowRight className="size-3.5" weight="bold" />
               </>
             ) : pageIdx + 1 < pages.length ? (

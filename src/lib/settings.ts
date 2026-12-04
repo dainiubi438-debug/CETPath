@@ -45,7 +45,7 @@ export interface PenPreset {
   nib?: PenNib;
 }
 
-export type ReviewMode = "quiz" | "recognize" | "spell" | "dictation";
+export type ReviewMode = "recognize" | "spell" | "dictation";
 export type MemoryMethod = "flash" | "shutter";
 
 export interface FocusBand {
@@ -77,7 +77,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ],
   twoUpPages: false,
   pinToolbar: false,
-  reviewMode: "quiz",
+  reviewMode: "recognize",
   memoryMethod: "flash",
   shutterDailyNew: 100,
   shutterSince: null,
@@ -99,6 +99,7 @@ export function useSettings(): Settings {
   return useMemo(() => {
     const s = { ...DEFAULT_SETTINGS };
     for (const r of rows ?? []) (s as Record<string, unknown>)[r.key] = r.value;
+    if ((s.reviewMode as string) === "quiz") s.reviewMode = "recognize";
     return s;
   }, [rows]);
 }
@@ -110,6 +111,7 @@ export function useSettingsReady(): boolean {
 export async function getSettings(): Promise<Settings> {
   const s = { ...DEFAULT_SETTINGS };
   for (const r of await db.settings.toArray()) (s as Record<string, unknown>)[r.key] = r.value;
+  if ((s.reviewMode as string) === "quiz") s.reviewMode = "recognize";
   return s;
 }
 

@@ -1,12 +1,17 @@
+import { glossCached } from "./contextSense";
 import { db } from "./db";
+import { pickSense } from "./senseMatch";
+import { findGloss, findTrans, loadGloss, loadTrans } from "./trans";
 
 /** 词典条目，字段名和 scripts/build-dict.mjs 输出的一致 */
 export interface DictEntry {
   w: string;
   p?: string; // 音标
   t: string; // 中文释义，多行
-  /** 真题高频核心释义（由全站真题解析词表与全文句译统计提炼，如 "vt. 应对，处理；n. 演讲，住址"） */
+  /** 真题语境与高频常见释义（优先排入生词本原句语境义，其次全站真题统计高频语境义） */
   k?: string;
+  /** 学习者在卷面查词时翻译记下的本句语境释义（如 "n. 实验对象"） */
+  ctx?: string;
   /** 在本站多少套真题中真实出现过 */
   n?: number;
   tags?: string[];
@@ -63,11 +68,13 @@ function loadShard(s: string) {
   return p;
 }
 
+export const CORE_DICT_URL = "/dict-core.json?v=20261204d";
+
 let corePromise: Promise<Record<string, CoreMeaningItem>> | null = null;
 export function loadCore(): Promise<Record<string, CoreMeaningItem>> {
   if (!corePromise) {
-    corePromise = getJson<Record<string, CoreMeaningItem>>("/dict-core.json")
-      .catch(() => getJson<Record<string, CoreMeaningItem>>("/dict/core.json"))
+    corePromise = getJson<Record<string, CoreMeaningItem>>(CORE_DICT_URL)
+      .catch(() => getJson<Record<string, CoreMeaningItem>>("/dict/core.json?v=20261204d"))
       .catch(() => {
         corePromise = null;
         return {};
@@ -84,19 +91,114 @@ export function loadLemma() {
   return lemmaPromise;
 }
 
+function mergeContextualMeanings(savedSenses: string[], coreStr?: string): string | undefined {
+  const cleanBody = (s: string) => s.replace(/^[a-z.&/]+\s*/i, "").replace(/[^\u4e00-\u9fff]/g, "");
+  const out: string[] = [];
+  const seenBodies: string[] = [];
+  for (const s of savedSenses) {
+    const t = s.trim();
+    const b = cleanBody(t);
+    if (!t || !b) continue;
+    if (seenBodies.some((x) => x === b || x.includes(b) || b.includes(x))) continue;
+    out.push(t);
+    seenBodies.push(b);
+    if (out.length >= 2) break;
+  }
+  if (coreStr) {
+    for (const seg of coreStr.split(/[；;\n]\s*/)) {
+      const t = seg.trim();
+      if (!t) continue;
+      const m = t.match(/^([a-z.&/]+\s*)(.+)$/i);
+      const pos = m ? m[1] : "";
+      const rest = m ? m[2] : t;
+      const keptParts = rest
+        .split(/[,，、]\s*/)
+        .map((p) => p.trim())
+        .filter((p) => {
+          const b = cleanBody(p);
+          return b && !seenBodies.some((x) => x === b || x.includes(b) || b.includes(x));
+        });
+      if (keptParts.length) {
+        out.push(`${pos}${keptParts.join("，")}`.trim());
+        for (const p of keptParts) seenBodies.push(cleanBody(p));
+      }
+      if (out.length >= 3) break;
+    }
+  }
+  return out.length ? out.join("；") : undefined;
+}
+
+/** 词典原始释义兜底精简：过滤计算机/医学/人名等冷门杂项，每行只留前 2-3 个最常见义 */
+function conciseDictFallback(t: string, maxLines = 2): string[] {
+  return t
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !/^\[(?:计|化|医|机|电|法|经|建|生)\]/.test(l) && !/人名|姓氏|地名/.test(l))
+    .slice(0, maxLines)
+    .map((l) => {
+      const clean = l.replace(/\[[^\]]+\]/g, "").replace(/[（(][^）)]{6,}[）)]/g, "").trim();
+      const m = clean.match(/^([a-z.&/]+\s*)(.+)$/i);
+      const pos = m ? m[1] : "";
+      const body = (m ? m[2] : clean)
+        .split(/[,，;；、]\s*/)
+        .map((x) => x.trim())
+        .filter(Boolean)
+        .slice(0, 3)
+        .join("，");
+      return body ? `${pos}${body}` : "";
+    })
+    .filter(Boolean);
+}
+
 export async function getEntry(word: string): Promise<DictEntry | undefined> {
   const key = word.toLowerCase();
   const [shard, coreMap, v] = await Promise.all([loadShard(shardOf(key)), loadCore(), db.vocab.get(key)]);
   // 离线词典里没有的短语、在线查到的词：加入生词本时存了释义（生词本、复习、考场的生词面板都走这里）
   const rawBase = shard[key] ?? v?.gloss;
   const core = coreMap[key];
-  const savedSenses = v?.sources.map((s) => s.sense?.trim()).filter((x): x is string => Boolean(x)) ?? [];
-  const uniqSaved = [...new Set(savedSenses)];
+  const savedSenses: string[] = [];
+  if (v?.sources.length) {
+    for (const s of v.sources) {
+      const direct = s.sense?.trim();
+      if (direct) {
+        savedSenses.push(direct);
+        continue;
+      }
+      if (!s.sentence) continue;
+      const aiHit = glossCached(key, s.sentence);
+      if (aiHit?.text) {
+        savedSenses.push(aiHit.pos ? `${aiHit.pos} ${aiHit.text}` : aiHit.text);
+        continue;
+      }
+      if (s.paperId) {
+        const gf = await loadGloss(s.paperId);
+        const gHit = findGloss(gf, s.sentence, key);
+        if (gHit) {
+          savedSenses.push(gHit);
+          continue;
+        }
+        if (rawBase) {
+          const zh = s.zh || findTrans(await loadTrans(s.paperId), s.sentence);
+          const m = zh ? pickSense(translationLines(rawBase), zh) : null;
+          if (m?.text) savedSenses.push(m.pos ? `${m.pos} ${m.text}` : m.text);
+        }
+      }
+    }
+  }
+  if (v?.gloss?.t && shard[key] && v.gloss.t !== shard[key].t) {
+    const firstGlossLine = v.gloss.t.split("\n")[0]?.trim();
+    if (firstGlossLine && firstGlossLine.length <= 36) savedSenses.push(firstGlossLine);
+  }
+  const uniqSaved = [...new Set(savedSenses.map((s) => s.trim()).filter(Boolean))];
   const own = v?.meaning?.trim();
   if (!rawBase && !own && !core && !uniqSaved.length) return undefined;
+  const mergedK = mergeContextualMeanings(uniqSaved, core?.m);
+  const ctxStr = uniqSaved.length ? uniqSaved.slice(0, 2).join("；") : undefined;
   const base: DictEntry = {
-    ...(rawBase ?? { w: v?.word ?? word, t: own ?? core?.m ?? uniqSaved.join("；") }),
-    ...(core ? { k: core.m, n: core.n } : uniqSaved.length ? { k: uniqSaved.slice(0, 2).join("；") } : {}),
+    ...(rawBase ?? { w: v?.word ?? word, t: own ?? mergedK ?? "" }),
+    ...(mergedK ? { k: mergedK } : {}),
+    ...(ctxStr ? { ctx: ctxStr } : {}),
+    ...(core?.n ? { n: core.n } : {}),
   };
   if (!own) return base;
   const mine = own.split("\n").map((l) => l.trim()).filter(Boolean);
@@ -230,16 +332,18 @@ export function translationLines(entry: DictEntry): string[] {
   return entry.t.split("\n").filter(Boolean);
 }
 
-/** 优先返回真题高频核心释义；若无则回退词典前 max 行 */
+/** 优先返回真题语境与高频常见释义；若无则提取词典最常见简明义（绝不混入生僻杂项） */
 export function shortTranslation(entry: DictEntry, max = 2): string {
   if (entry.k) return entry.k;
-  return translationLines(entry).slice(0, max).join("；");
+  const clean = conciseDictFallback(entry.t, max);
+  return clean.length ? clean.join("；") : translationLines(entry).slice(0, max).join("；");
 }
 
-/** 优先按词性分行返回真题高频核心释义；若无则回退词典前 max 行 */
+/** 优先按词性分行返回真题语境与高频常见释义；若无则回退精简常见义 */
 export function coreLines(entry: DictEntry, max = 2): string[] {
   if (entry.k) return entry.k.split(/[；;\n]\s*/).filter(Boolean);
-  return translationLines(entry).slice(0, max);
+  const clean = conciseDictFallback(entry.t, max);
+  return clean.length ? clean : translationLines(entry).slice(0, max);
 }
 
 export function phonetic(entry: DictEntry): string | undefined {
@@ -304,7 +408,7 @@ export async function warmDict(words: string[], signal: AbortSignal) {
     if (s !== "_") count.set(s, (count.get(s) ?? 0) + 1);
   }
   const letters = [...count].sort((a, b) => b[1] - a[1]).map(([s]) => s);
-  const urls = ["/dict/lemma.json", "/dict-core.json", "/dict/phrases.json", ...letters.flatMap((s) => [`/dict/shards/${s}.json`, `/dict/roots/${s}.json`])];
+  const urls = ["/dict/lemma.json", CORE_DICT_URL, "/dict/phrases.json", ...letters.flatMap((s) => [`/dict/shards/${s}.json`, `/dict/roots/${s}.json`])];
   for (const u of urls) {
     if (signal.aborted) return;
     // 低优先级：点词、翻页的请求先走

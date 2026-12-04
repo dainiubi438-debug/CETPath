@@ -101,9 +101,9 @@ function useOnline(word: string, need: boolean) {
 /** 「本句义」：这个词在这句话里的意思。先拿整句译文对词典义项，对不上再问 AI；只有一个义项、虚词不显示 */
 function useContextSense(word: string | undefined, lines: string[], sentence: string, lookupTrans?: TransLookup, senseOf?: (sentence: string, word: string) => string | null): ContextSense | null | undefined {
   const [, bump] = useState(0);
+  const pre = word && sentence && !FUNCTION_WORDS.has(word.toLowerCase()) ? senseOf?.(sentence, word) : null;
   const many = lines.join("，").split(/[,，;；]/).filter((x) => /[\u4e00-\u9fff]/.test(x)).length > 1;
-  const on = !!word && !!sentence && many && !FUNCTION_WORDS.has(word.toLowerCase());
-  const pre = on ? senseOf?.(sentence, word!) : null;
+  const on = !!word && !!sentence && (many || !!pre) && !FUNCTION_WORDS.has(word.toLowerCase());
   const local = on ? (lookupTrans?.(sentence) ?? { text: null, ready: true }) : null;
   const matched = pre ? splitSense(pre) : local?.text ? pickSense(lines, local.text) : null;
   const needAi = on && !!local?.ready && !matched;
@@ -166,7 +166,12 @@ function PhraseRow({
   const saved = useLiveQuery(async () => !!(await db.vocab.get(key)), [key]);
   const toggle = async () => {
     if (saved) await removeFromVocab(key);
-    else await addToVocab(key, source ? { ...source, sentence } : undefined, trans ? { w: plain, t: trans.replace(/；/g, "\n") } : undefined);
+    else
+      await addToVocab(
+        key,
+        source ? { ...source, sentence, ...(contextual && trans ? { sense: trans } : {}) } : undefined,
+        trans ? { w: plain, t: trans.replace(/；/g, "\n") } : undefined,
+      );
   };
   return (
     <div className="flex items-start gap-2">
