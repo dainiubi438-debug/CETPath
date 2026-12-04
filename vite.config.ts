@@ -85,7 +85,7 @@ export default defineConfig({
             // 试卷数据、解析、句子译文层、短语语境释义层、卷面单词坐标（.words.json）以及真题核心释义库：先用缓存秒开，后台再取新的。
             urlPattern: ({ url }) => url.pathname === "/dict-core.json" || /^\/papers\/((explain|trans|syntax|phrases|gloss)\/[^/]+|[^/]+|pdf\/[^/]+\.words)\.json$/.test(url.pathname),
             handler: "StaleWhileRevalidate",
-            options: { cacheName: "paper-data", expiration: { maxEntries: 400 } },
+            options: { cacheName: "paper-data-v2", expiration: { maxEntries: 400 } },
           },
           {
             // 单词真人录音很多（上万个小文件），单独一个缓存，不挤掉试卷和听力

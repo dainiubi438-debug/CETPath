@@ -496,14 +496,34 @@ const WordLayer = memo(function WordLayer({
   };
   // 生词本里的词：词表变了才重新找
   const vocab = useMemo(() => (marks ? vocabHits(data.w.map((w) => w[0]), marks, data.w.map((w) => w[5])).hits : new Map<number, boolean>()), [data, marks]);
-  // 每个要画框的词：5 长难句，0 生词，4 长按出译文的那句，1 命中，2 当前命中，3 正在查（后面的盖前面的）
+  // 译句/查词译整句：独立绘制同行无缝衔接的淡黄底色带，既不漏掉句中生词/当前查词，也不覆盖生词蓝线与查词蓝框
+  const sentSpans = useMemo(() => {
+    if (sentence == null) return [];
+    const sw = data.w.filter((w) => w[5] === sentence);
+    if (!sw.length) return [];
+    const sameRow = (a: (typeof sw)[number], b: (typeof sw)[number]) => {
+      if (b[1] < a[1] - 2 || b[1] - a[3] > 28) return false;
+      const ha = Math.max(1, a[4] - a[2]);
+      const hb = Math.max(1, b[4] - b[2]);
+      return Math.min(a[4], b[4]) - Math.max(a[2], b[2]) > 0.45 * Math.min(ha, hb);
+    };
+    return sw.map((w, idx) => {
+      const prev = idx > 0 ? sw[idx - 1] : null;
+      const next = idx + 1 < sw.length ? sw[idx + 1] : null;
+      const joinL = prev && sameRow(prev, w);
+      const joinR = next && sameRow(w, next);
+      const left = joinL ? ((prev[3] + w[1]) / 2) * scale - 0.4 : w[1] * scale - 2;
+      const right = joinR ? ((w[3] + next[1]) / 2) * scale + 0.4 : w[3] * scale + 2.5;
+      return { left, top: w[2] * scale, width: Math.max(2, right - left), height: (w[4] - w[2]) * scale };
+    });
+  }, [data, sentence, scale]);
+  // 每个要画框的词：0 生词，1 查找命中，2 当前命中，3 正在查（后面的盖前面的）
   const shown = new Map<number, number>();
   for (const i of vocab.keys()) shown.set(i, 0);
-  if (sentence != null) data.w.forEach((w, i) => w[5] === sentence && shown.set(i, 4));
   if (hits) for (const [a, b] of hits) for (let i = a; i <= b; i++) shown.set(i, 1);
   if (hitCur) for (let i = hitCur[0]; i <= hitCur[1]; i++) shown.set(i, 2);
-  if (actives) for (const i of actives) if (i < data.w.length) shown.set(i, Math.max(shown.get(i) ?? 3, 3));
-  if (active != null && active < data.w.length) shown.set(active, Math.max(shown.get(active) ?? 3, 3));
+  if (actives) for (const i of actives) if (i < data.w.length) shown.set(i, 3);
+  if (active != null && active < data.w.length) shown.set(active, 3);
   // 每句长难句句首一个小号码，和右侧长难句列表的编号对得上
   const heads: number[] = [];
   if (longs?.size) {
@@ -512,6 +532,9 @@ const WordLayer = memo(function WordLayer({
   }
   return (
     <div className="absolute inset-0 z-[1] cursor-text" onClick={onClick}>
+      {sentSpans.map((sp, idx) => (
+        <span key={`s${idx}`} className="w pw is-sent pointer-events-none" style={sp} />
+      ))}
       {heads.map((i) => {
         const [, x0, y0] = data.w[i];
         return (

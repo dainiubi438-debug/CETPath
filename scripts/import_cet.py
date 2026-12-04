@@ -299,18 +299,44 @@ def words_of(page):
 
 
 def page_words(page):
-    """一页的可点击单词和句子：{w: [[词, x0, y0, x1, y1, 句子序号]], s: [句子]}。选项标记 A) 不算单词"""
+    """一页的可点击单词和句子：{w: [[词, x0, y0, x1, y1, 句子序号]], s: [句子]}。
+    使用 cet_ocr.group_rows 去倾斜分行 + 段落缩进/标题分段保护，避免扫描倾斜导致跨段吞句"""
+    import statistics
+
+    rows = cet_ocr.group_rows(words_of(page))
+    if not rows:
+        return {"width": round(page.rect.width, 1), "height": round(page.rect.height, 1), "w": [], "s": []}
+    wide_rows = [r for r in rows if r[-1][2] - r[0][0] > page.rect.width * 0.5]
+    body_x0 = statistics.quantiles([r[0][0] for r in wide_rows], n=10)[1] if len(wide_rows) >= 6 else min(r[0][0] for r in rows)
+    body_x1 = statistics.quantiles([r[-1][2] for r in wide_rows], n=10)[8] if len(wide_rows) >= 6 else max(r[-1][2] for r in rows)
+    med_h = statistics.median(max(1.0, w[3] - w[1]) for r in rows for w in r)
+    row_ys = [statistics.median((w[1] + w[3]) / 2 for w in r) for r in rows]
+    steps = [row_ys[i + 1] - row_ys[i] for i in range(len(row_ys) - 1) if 0.6 * med_h < row_ys[i + 1] - row_ys[i] < 2.5 * med_h]
+    med_step = statistics.median(steps) if steps else med_h * 1.35
+    head_re = re.compile(r"^(?:Section\s+[A-D1-4]|Passage\s+(?:One|Two|Three|1|2|3)|Part\s+[I1VX]+|Directions\s*:|Questions?\s+\d+|\d{1,2}\s*[.．)、]|[A-O]\s*[)）](?![,，]))", re.I)
+
     words, sentences, cur = [], [], []
-    for x0, y0, x1, y1, text, *_ in sorted(words_of(page), key=lambda w: (round(w[1] / 3), w[0])):
-        cur.append(text)
-        masked = OPTION.sub(lambda m: " " * len(m.group()), text)
-        for m in TOKEN.finditer(masked):
-            a = x0 + (x1 - x0) * m.start() / len(text)
-            b = x0 + (x1 - x0) * m.end() / len(text)
-            words.append([m.group(), round(a, 1), round(y0, 1), round(b, 1), round(y1, 1), len(sentences)])
-        if re.search(r"[.?!][”\"’)]?$", text) and not re.fullmatch(r"\d+\.|Mr\.|Mrs\.|Ms\.|Dr\.|U\.S\.|[A-Z]\.", text):
-            sentences.append(" ".join(cur))
-            cur = []
+    for ri, row in enumerate(rows):
+        first_txt = row[0][4].lstrip()
+        if cur and ri > 0:
+            dy = row_ys[ri] - row_ys[ri - 1]
+            is_para = dy > 0.6 * med_h and row[0][0] - body_x0 >= 12.0 and rows[ri - 1][-1][2] < body_x1 - 24.0 and bool(re.match(r"^[A-Z“\"'\[([0-9]", first_txt))
+            if dy > 1.55 * med_step or head_re.match(first_txt) or is_para:
+                sentences.append(" ".join(cur))
+                cur = []
+        for wi, (x0, y0, x1, y1, text, *_) in enumerate(row):
+            if wi > 0 and cur and re.match(r"^[A-O]\)(?![,，])", text):
+                sentences.append(" ".join(cur))
+                cur = []
+            cur.append(text)
+            masked = OPTION.sub(lambda m: " " * len(m.group()), text)
+            for m in TOKEN.finditer(masked):
+                a = x0 + (x1 - x0) * m.start() / len(text)
+                b = x0 + (x1 - x0) * m.end() / len(text)
+                words.append([m.group(), round(a, 1), round(y0, 1), round(b, 1), round(y1, 1), len(sentences)])
+            if re.search(r"[.?!][”\"’')]?$", text) and not re.fullmatch(r"\d+\.|Mr\.|Mrs\.|Ms\.|Dr\.|Prof\.|vs\.|etc\.|e\.g\.|i\.e\.|U\.S\.|[A-Z]\.", text, re.I):
+                sentences.append(" ".join(cur))
+                cur = []
     if cur:
         sentences.append(" ".join(cur))
     return {"width": round(page.rect.width, 1), "height": round(page.rect.height, 1), "w": words, "s": sentences}

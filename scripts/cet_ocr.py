@@ -422,15 +422,46 @@ def get_words(page):
 
 
 def group_rows(words):
-    """把 PyMuPDF 的单词按几何位置分成行（从上到下，行内从左到右）。
-    有些 PDF 的文字层一个字一个块，PyMuPDF 自带的分行没法用"""
-    words = sorted(words, key=lambda w: ((w[1] + w[3]) / 2, w[0]))
-    rows, cur = [], []
+    """把 PyMuPDF 的单词按去倾斜（Deskew）几何位置分成行（从上到下，行内严格从左到右）。
+    扫描页常有 0.3°–1.5° 倾斜，直接按 y 分桶会把同一行左半截和右半截拆到上下两行"""
+    if not words:
+        return []
+    import statistics
+
+    med_h = statistics.median(max(1.0, w[3] - w[1]) for w in words)
+    by_x = sorted(words, key=lambda w: w[0])
+    slopes = []
+    for i, a in enumerate(by_x):
+        cya, cxa = (a[1] + a[3]) / 2, (a[0] + a[2]) / 2
+        ha = max(1.0, a[3] - a[1])
+        for j in range(i + 1, len(by_x)):
+            b = by_x[j]
+            gap_x = b[0] - a[2]
+            if gap_x > 22.0:
+                break
+            if gap_x < 0.5:
+                continue
+            ov = min(a[3], b[3]) - max(a[1], b[1])
+            hb = max(1.0, b[3] - b[1])
+            if ov > 0.58 * min(ha, hb):
+                dx = (b[0] + b[2]) / 2 - cxa
+                if dx > 6.0:
+                    s = ((b[1] + b[3]) / 2 - cya) / dx
+                    if -0.08 <= s <= 0.08:
+                        slopes.append(s)
+                break
+    slope = statistics.median(slopes) if len(slopes) >= 8 else 0.0
+    yc_of = lambda w: (w[1] + w[3]) / 2 - slope * ((w[0] + w[2]) / 2)
+
+    words = sorted(words, key=lambda w: (yc_of(w), w[0]))
+    rows, cur, cur_yc = [], [], 0.0
     for w in words:
-        if cur and abs((w[1] + w[3]) / 2 - sum((c[1] + c[3]) / 2 for c in cur) / len(cur)) > 0.5 * max(w[3] - w[1], 4):
+        wy = yc_of(w)
+        if cur and abs(wy - cur_yc) > 0.45 * med_h:
             rows.append(sorted(cur, key=lambda c: c[0]))
             cur = []
         cur.append(w)
+        cur_yc = statistics.median(yc_of(c) for c in cur)
     if cur:
         rows.append(sorted(cur, key=lambda c: c[0]))
     return rows

@@ -146,11 +146,11 @@ button:disabled {
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
-/* 长按出译文的那一句：整句很淡的黄底（正片叠底，字照样清楚） */
+/* 译句、查词译整句的那一句：同行无缝连成一条温和荧光黄底（正片叠底，字迹与生词下划线照样清晰） */
 .w.pw.is-sent {
-  background: rgba(255, 222, 120, 0.34);
+  background: rgba(255, 218, 88, 0.42);
   mix-blend-mode: multiply;
-  border-radius: 1px;
+  border-radius: 1.5px;
 }
 /* 卷面上的小按钮（题号、空位、便签）：触屏时热区至少 40×40，看起来还是原来大小 */
 .hit40 {
