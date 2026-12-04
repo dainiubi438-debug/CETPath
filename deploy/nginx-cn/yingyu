@@ -1,4 +1,4 @@
-# 英语之道国内站（阿里云武汉，/etc/nginx/sites-available/yingyu，软链到 sites-enabled）。
+# 英语之道 Nginx 站点配置示例（/etc/nginx/sites-available/yingyu，软链到 sites-enabled）。
 # 国内机房用域名要备案，所以直接用 IP 访问；证书是 Let's Encrypt 的 IP 证书（shortlived，约 6 天）。
 # 服务器上 acme.sh（/root/.acme.sh）每天 4 次检查，到期前自动续签、装到 /etc/nginx/ssl/ 并 reload nginx：
 #   acme.sh --issue --server letsencrypt -d <服务器公网 IP> --webroot /var/www/acme --cert-profile shortlived --days 3

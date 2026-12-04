@@ -123,4 +123,4 @@ TypeScript 放 `src/lib/trans.ts`，Python 放 `scripts/trans_key.py`，各写�
 - 数据线：缺段前后数字表、`locate.line` 覆盖率前后、译文层每批句数和抽查；`npm run check:papers`、`answer_audit.py` 通过。
 - 两边报告各写到自己的会话笔记目录（`I轮-界面-实施报告.md`、`I轮-数据-实施报告.md`）。
 
-**不要动**：界面线不动 `scripts/` 和 `public/papers/`；数据线不动 `src/`。都不动已经人工核对过的答案键（`scripts/cet_answer_fixes.json` 只能加不能改）。不要用 `--all` 重导试卷。机器规矩：本地多进程最多 6 个、子进程单线程、重型任务一次一个，见 `C:\Users\guo\.claude\CLAUDE.md` 的"内存与并发"。
+**不要动**：界面线不动 `scripts/` 和 `public/papers/`；数据线不动 `src/`。都不动已经人工核对过的答案键（`scripts/cet_answer_fixes.json` 只能加不能改）。不要用 `--all` 重导试卷。机器规矩：本地多进程最多 6 个、子进程单线程、重型任务一次一个。

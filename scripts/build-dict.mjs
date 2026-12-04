@@ -20,6 +20,7 @@ const BOOKS = [
   { id: "cet6", name: "大学英语六级", tag: "cet6" },
   { id: "ky", name: "考研英语", tag: "ky" },
   { id: "ielts", name: "雅思核心词汇", tag: "ielts" },
+  { id: "toefl", name: "托福核心词汇", tag: "toefl" },
 ];
 const FREQ_LIMIT = 30000;
 

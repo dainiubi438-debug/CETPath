@@ -144,7 +144,7 @@ export function IeltsPracticeView({ exam }: { exam: IeltsExamId }) {
       {/* Mode Switch Bar */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          {tab === "writing" ? (
+          {tab === "writing" && index.writingJj > 0 ? (
             <Segmented
               label="写作题源"
               value={wjSource}
@@ -173,7 +173,7 @@ export function IeltsPracticeView({ exam }: { exam: IeltsExamId }) {
       </div>
 
       {/* Writing JJ Bank View */}
-      {tab === "writing" && wjSource === "jj" ? (
+      {tab === "writing" && index.writingJj > 0 && wjSource === "jj" ? (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-3">
             <Segmented
@@ -211,7 +211,7 @@ export function IeltsPracticeView({ exam }: { exam: IeltsExamId }) {
           </div>
 
           {!wjBank ? (
-            <LoadingBlock text="正在加载 242 道机经写作题…" />
+            <LoadingBlock text="正在加载写作题库…" />
           ) : (
             <Card className="divide-y divide-[var(--line-soft)]">
               {shownWj.slice(0, 120).map((b) => {

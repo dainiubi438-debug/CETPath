@@ -134,23 +134,33 @@ export function IeltsPapersView({ exam }: { exam: IeltsExamId }) {
       {/* Source sub-filters for Academic */}
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         {exam === "ielts-a" ? (
-          <div className="flex flex-wrap gap-2">
-            {[
-              ["all", `全部 (${allForExam.length})`],
-              ["cam", `剑雅真题 (${allForExam.filter((p) => p.family === "cam").length})`],
-              ["jj", `机经 Pro (${allForExam.filter((p) => p.family === "jj").length})`],
-              ["rb", `红皮密卷 (${allForExam.filter((p) => p.family === "rb").length})`],
-            ].map(([val, lbl]) => (
-              <button
-                key={val}
-                type="button"
-                onClick={() => setParams(val === "all" ? { exam } : { exam, source: val }, { replace: true })}
-                className={cn("pill", sourceParam === val && "pill-on")}
-              >
-                {lbl}
-              </button>
-            ))}
-          </div>
+          allForExam.some((p) => p.family !== "cam") ? (
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  ["all", `全部 (${allForExam.length})`],
+                  ["cam", `剑雅真题 (${allForExam.filter((p) => p.family === "cam").length})`],
+                  ...(allForExam.some((p) => p.family === "jj")
+                    ? [["jj", `机经 Pro (${allForExam.filter((p) => p.family === "jj").length})`]]
+                    : []),
+                  ...(allForExam.some((p) => p.family === "rb")
+                    ? [["rb", `红皮密卷 (${allForExam.filter((p) => p.family === "rb").length})`]]
+                    : []),
+                ] as [string, string][]
+              ).map(([val, lbl]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setParams(val === "all" ? { exam } : { exam, source: val }, { replace: true })}
+                  className={cn("pill", sourceParam === val && "pill-on")}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="text-[13px] text-[var(--ink-500)]">剑桥雅思 A 类学术真题共 {allForExam.length} 套（C5–C21）</div>
+          )
         ) : (
           <div className="text-[13px] text-[var(--ink-500)]">剑桥雅思 G 类培训真题共 {allForExam.length} 套（共用对应 A 类听力）</div>
         )}

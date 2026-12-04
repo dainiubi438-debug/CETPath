@@ -29,8 +29,8 @@ async function fetchJson<T>(url: string): Promise<T> {
 
 export const peekIeltsIndex = () => resolved.get("/ielts/index.json") as IeltsIndex | undefined;
 export const loadIeltsIndex = () => fetchJson<IeltsIndex>("/ielts/index.json");
-export const loadWritingJj = () => fetchJson<WritingJjItem[]>("/ielts/writing-jj.json");
-export const loadSpeaking = () => fetchJson<SpeakingData>("/ielts/speaking.json");
+export const loadWritingJj = () => fetchJson<WritingJjItem[]>("/ielts/writing-jj.json").catch(() => [] as WritingJjItem[]);
+export const loadSpeaking = () => fetchJson<SpeakingData>("/ielts/speaking.json").catch(() => ({ topics: [] }) as unknown as SpeakingData);
 
 export function useIeltsIndex() {
   const [index, setIndex] = useState<IeltsIndex | null>(() => peekIeltsIndex() ?? null);
@@ -102,12 +102,16 @@ export async function loadIeltsExplain(id: string): Promise<IeltsExplain> {
       writing: it ? [{ part: it.part, sample: map[wid]?.sample ?? "" }] : [],
     };
   }
-  const ex = await fetchJson<IeltsExplain>(`/ielts/explain/${encodeURIComponent(id)}.json`);
-  if (ex.listeningRef && !ex.listening) {
-    const ref = await fetchJson<IeltsExplain>(`/ielts/explain/${encodeURIComponent(ex.listeningRef)}.json`);
-    return { ...ex, listening: ref.listening };
+  try {
+    const ex = await fetchJson<IeltsExplain>(`/ielts/explain/${encodeURIComponent(id)}.json`);
+    if (ex.listeningRef && !ex.listening) {
+      const ref = await fetchJson<IeltsExplain>(`/ielts/explain/${encodeURIComponent(ex.listeningRef)}.json`).catch(() => null);
+      if (ref?.listening) return { ...ex, listening: ref.listening };
+    }
+    return ex;
+  } catch {
+    return { id };
   }
-  return ex;
 }
 
 export function ieltsPaperLabel(e: Pick<IeltsIndexEntry, "family" | "book" | "name" | "group" | "title">): string {

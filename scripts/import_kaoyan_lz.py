@@ -25,7 +25,22 @@ from import_kaoyan import TOKEN  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "data/raw/kaoyan"
 OUT = ROOT / "public/papers"
-CHROME = shutil.which("google-chrome") or shutil.which("chromium") or "google-chrome"
+CHROME = (
+    shutil.which("google-chrome")
+    or shutil.which("chromium")
+    or shutil.which("chrome")
+    or next(
+        (
+            p
+            for p in [
+                r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            ]
+            if Path(p).exists()
+        ),
+        "google-chrome",
+    )
+)
 WATERMARK = re.compile(r"公众号|微信|淘宝|掌柜|旺旺|QQ")
 NAMES = {"kaoyan1": "英语（一）", "kaoyan2": "英语（二）"}
 DIGIT = str.maketrans({"l": "1", "I": "1", "|": "1", "O": "0", "o": "0"})
@@ -49,12 +64,47 @@ OCR_REDO = {"kaoyan1-2021"}
 def reocr(doc, dst):
     tmp = ROOT / "data/cache/kaoyan/ocr"
     tmp.mkdir(parents=True, exist_ok=True)
+    if shutil.which("tesseract"):
+        out = fitz.open()
+        for p in doc:
+            img = tmp / f"{dst.stem}-{p.number}.jpg"
+            p.get_pixmap(dpi=200, colorspace=fitz.csGRAY).save(img, jpg_quality=75)
+            subprocess.run(["tesseract", str(img), str(img.with_suffix("")), "--dpi", "200", "-l", "eng", "pdf"], check=True, capture_output=True)
+            out.insert_pdf(fitz.open(img.with_suffix(".pdf")))
+        return out
+    from rapidocr_onnxruntime import RapidOCR
+
+    engine = RapidOCR()
     out = fitz.open()
+    scale = 200.0 / 72.0
     for p in doc:
+        # 先把带旋转的扫描页展平渲染成正向灰度图，再叠加隐形英文文字层供 page_words / locate 使用
+        rot = p.rotation
+        pix = p.get_pixmap(dpi=200, colorspace=fitz.csGRAY)
         img = tmp / f"{dst.stem}-{p.number}.jpg"
-        p.get_pixmap(dpi=200, colorspace=fitz.csGRAY).save(img, jpg_quality=75)
-        subprocess.run(["tesseract", str(img), str(img.with_suffix("")), "--dpi", "200", "-l", "eng", "pdf"], check=True, capture_output=True)
-        out.insert_pdf(fitz.open(img.with_suffix(".pdf")))
+        pix.save(img, jpg_quality=78)
+        pw, ph = pix.width / scale, pix.height / scale
+        np_ = out.new_page(width=pw, height=ph)
+        np_.insert_image(np_.rect, filename=str(img))
+        res, _ = engine(str(img))
+        for box, txt, _score in res or []:
+            if not txt or not txt.strip():
+                continue
+            xs = [pt[0] / scale for pt in box]
+            ys = [pt[1] / scale for pt in box]
+            x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
+            norm_txt = re.sub(r"^([(（]?[0-9lIO|]{1,2}[)）]?[.．、])\s*(?=\S)", r"\1 ", txt.strip())
+            norm_txt = re.sub(r"([(（][0-9lIO|]{1,2}[)）])(?=\S)", r"\1 ", norm_txt)
+            tokens = norm_txt.split()
+            if not tokens:
+                continue
+            tot_c = sum(len(t) for t in tokens) + max(0, len(tokens) - 1)
+            cur_x = x0
+            fsz = max(6.0, min(14.0, (y1 - y0) * 0.82))
+            for tok in tokens:
+                tw = (x1 - x0) * (len(tok) / max(1, tot_c))
+                np_.insert_text((cur_x, y1 - (y1 - y0) * 0.16), tok + " ", fontsize=fsz, fontname="Times-Roman", render_mode=3)
+                cur_x += tw + (x1 - x0) * (1.0 / max(1, tot_c))
     return out
 
 
