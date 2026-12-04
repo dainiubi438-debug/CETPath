@@ -108,7 +108,7 @@ export async function runTool(
         await addToVocab(
           lemma,
           env.paper && sentence
-            ? { paperId: env.paper.id, paperTitle: env.paper.title, sentence }
+            ? { paperId: env.paper.id, paperTitle: env.paper.title, sentence, ...(meaning ? { sense: meaning } : {}) }
             : undefined,
           entry,
         );

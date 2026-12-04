@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { useLiveQuery } from "dexie-react-hooks";
 import { NoteBlank } from "@phosphor-icons/react";
 import type { VocabSource } from "@/lib/db";
-import { loadLemma } from "@/lib/dict";
+import { loadLemma, type DictEntry } from "@/lib/dict";
 import { colorValue, marksForWord, NOTE_COLOR, type MarkRow } from "@/lib/marks";
 import { loadPaperIndex } from "@/lib/papers";
 import { shortTitle } from "@/lib/exportPdf";
@@ -62,7 +62,7 @@ function MarkText({ m, word }: { m: MarkRow; word: string }) {
 }
 
 /** 单词卡背面：这个词在做过的卷子里的原句，和你在卷面上对它做的批注；每条都能跳回卷面 */
-export function WordContext({ word, sources }: { word: string; sources: VocabSource[] }) {
+export function WordContext({ word, sources, entry }: { word: string; sources: VocabSource[]; entry?: DictEntry | null }) {
   const titles = usePaperTitles();
   const [lemma, setLemma] = useState<Record<string, string> | null>(null);
   useEffect(() => {
@@ -81,7 +81,7 @@ export function WordContext({ word, sources }: { word: string; sources: VocabSou
             {sources.map((s, i) => (
               <li key={i} className="text-[15px] leading-6">
                 <HighlightSentence sentence={s.sentence} word={word} className="serif" />
-                <SourceZh word={word} s={s} className="mt-0.5" />
+                <SourceZh word={word} s={s} entry={entry} className="mt-1" />
                 <div className="mt-0.5 flex flex-wrap gap-x-3 text-[13px] text-[var(--ink-500)]">
                   <span>{title(s.paperId, s.paperTitle)}</span>
                   <GoLink to={sourceHref(s.paperId, `?sent=${encodeURIComponent(s.sentence)}`)} />

@@ -84,7 +84,7 @@ export function VocabPage() {
 
   const entries = useEntries(
     list.map((it) => it.word),
-    list.map((it) => it.meaning ?? "").join("|"),
+    list.map((it) => `${it.meaning ?? ""}:${it.sources.map((s) => s.sense ?? "").join(",")}`).join("|"),
   );
   const [editing, setEditing] = useState<string | null>(null);
   const dueCount = (cards ?? []).filter((c) => c.due <= Date.now()).length;
@@ -110,15 +110,16 @@ export function VocabPage() {
   };
 
   const exportCsv = () => {
-    const rows = [["单词", "音标", "释义", "出处", "加入时间", "状态"]];
+    const rows = [["单词", "音标", "真题核心释义", "完整词典释义", "出处及本句考义", "加入时间", "状态"]];
     for (const it of list) {
       const e = entries.get(it.word);
       const c = cardMap.get(it.word);
       rows.push([
         it.word,
         e?.p ?? "",
+        e?.k ?? (e ? shortTranslation(e) : ""),
         e ? translationLines(e).join("；") : "",
-        it.sources.map((s) => `${s.paperTitle}：${s.sentence}`).join(" | "),
+        it.sources.map((s) => `${s.paperTitle}${s.sense ? `（本句：${s.sense}）` : ""}：${s.sentence}`).join(" | "),
         new Date(it.addedAt).toLocaleString("zh-CN"),
         c ? (isMastered(c) ? "已掌握" : STATE_LABELS[c.state]) : "",
       ]);
@@ -133,7 +134,7 @@ export function VocabPage() {
       <WordsTabs />
       <PageHeader
         title="生词本"
-        desc={`共 ${items.length} 个词${dueCount ? ` · ${dueCount} 个待复习` : ""}。在真题里查过并加入的词，都会带上出处原句。`}
+        desc={`共 ${items.length} 个词${dueCount ? ` · ${dueCount} 个待复习` : ""}。默认优先呈现真题高频核心考义，并保留真题原句语境考义。`}
         actions={
           <>
             <Link to="/review">
@@ -236,18 +237,48 @@ export function VocabPage() {
             const e = entries.get(it.word);
             const expanded = open === it.word;
             const fresh = it.addedAt >= todayStart;
+            const coreText = e ? shortTranslation(e) : "";
+            const firstCtxSense = it.sources.find((s) => s.sense?.trim())?.sense?.trim() ?? "";
+            const showExtraCtx =
+              firstCtxSense &&
+              coreText &&
+              !coreText.includes(firstCtxSense.replace(/^[a-z.]+\s*/i, ""));
             return (
               <div key={it.word} className="relative">
                 {/* 今天刚加的：左边一道荧光黄 */}
                 {fresh && <span className="absolute inset-y-0 left-0 w-[3px] bg-[var(--mark)]" aria-label="今天加入" />}
-                <div className="flex min-h-[60px] items-center gap-3 px-4 py-2.5">
+                <div className="flex min-h-[64px] items-center gap-3 px-4 py-2.5">
                   <button className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => setOpen(expanded ? null : it.word)}>
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-baseline gap-x-2">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="serif text-[19px] font-semibold">{e?.w ?? it.word}</span>
                         {e && phonetic(e) && <span className="font-[family-name:var(--font-mono)] text-[13px] text-[var(--ink-500)]">{phonetic(e)}</span>}
+                        {it.meaning ? (
+                          <span className="rounded-[4px] bg-[var(--paper-100)] px-1.5 py-[1px] text-[11px] font-medium text-[var(--ink-700)]">
+                            自定释义
+                          </span>
+                        ) : e?.k ? (
+                          <span className="rounded-[4px] bg-[var(--blue-tint)] px-1.5 py-[1px] text-[11px] font-semibold text-[var(--blue)]">
+                            真题核心义{e.n ? ` · ${e.n}套` : ""}
+                          </span>
+                        ) : null}
                       </div>
-                      <div className="truncate text-[13px] text-[var(--ink-700)]">{e ? shortTranslation(e) : e === null ? "（词典里没有释义）" : "…"}</div>
+                      <div className="mt-0.5 truncate text-[13.5px] text-[var(--ink)]">
+                        {e ? (
+                          <>
+                            <span className="font-medium">{coreText}</span>
+                            {showExtraCtx && (
+                              <span className="ml-2 text-[12.5px] text-[var(--ink-500)]">
+                                （原句考义：{firstCtxSense}）
+                              </span>
+                            )}
+                          </>
+                        ) : e === null ? (
+                          <span className="text-[var(--ink-500)]">（词典里没有释义）</span>
+                        ) : (
+                          "…"
+                        )}
+                      </div>
                     </div>
                     <div className="hidden shrink-0 flex-col items-end gap-1 sm:flex">
                       <StatusBadge card={cardMap.get(it.word)} />
@@ -288,18 +319,34 @@ export function VocabPage() {
                         <div className="flex gap-2">
                           <Button size="sm" type="submit">保存</Button>
                           <Button size="sm" variant="ghost" type="button" onClick={() => setEditing(null)}>取消</Button>
-                          <span className="self-center text-[12px] text-[var(--ink-500)]">留空就用回词典释义</span>
+                          <span className="self-center text-[12px] text-[var(--ink-500)]">留空就用回真题核心释义</span>
                         </div>
                       </form>
                     ) : (
-                      <div>
-                        {e && <DefinitionLines lines={translationLines(e)} />}
+                      <div className="space-y-2.5">
+                        {e?.k && (
+                          <div className="rounded-[10px] bg-white px-3.5 py-2.5 shadow-[inset_0_0_0_1px_var(--blue-line)]">
+                            <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px]">
+                              <span className="rounded-[4px] bg-[var(--blue-tint)] px-1.5 py-[1px] font-semibold text-[var(--blue)]">
+                                {it.meaning ? "自定核心释义" : "真题高频核心考义"}
+                              </span>
+                              {e.n ? <span className="text-[var(--ink-500)]">在本站 {e.n} 套真题中出现</span> : null}
+                            </div>
+                            <div className="text-[16px] font-medium leading-[1.6] text-[var(--ink)]">{e.k}</div>
+                          </div>
+                        )}
+                        {e && (
+                          <div>
+                            {e.k && <div className="mb-1 text-[12px] font-medium text-[var(--ink-500)]">完整词典义项</div>}
+                            <DefinitionLines lines={translationLines(e)} />
+                          </div>
+                        )}
                         <button
                           type="button"
                           onClick={() => setEditing(it.word)}
                           className="no-print mt-1 text-[13px] text-[var(--blue)] hover:underline"
                         >
-                          {it.meaning ? "改常用释义" : "释义不对？改成常用释义"}
+                          {it.meaning ? "改常用释义" : "自定常用释义"}
                         </button>
                       </div>
                     )}
@@ -313,7 +360,7 @@ export function VocabPage() {
                         {it.sources.map((s, i) => (
                           <div key={i} className="card px-3.5 py-2.5">
                             <HighlightSentence sentence={s.sentence} word={it.word} className="serif text-[15px] leading-relaxed" />
-                            <SourceZh word={it.word} s={s} className="mt-1" />
+                            <SourceZh word={it.word} s={s} entry={e} className="mt-1.5" />
                             <Link to={sourceHref(s.paperId)} className="mt-1 block text-[13px] text-[var(--blue)] hover:underline">
                               {s.paperTitle}
                             </Link>

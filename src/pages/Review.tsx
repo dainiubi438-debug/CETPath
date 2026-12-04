@@ -576,14 +576,26 @@ export function ReviewPage() {
                     ))}
                   </div>
                 )}
-                <DefinitionLines lines={translationLines(entry)} />
+                {entry.k && (
+                  <div className="rounded-[10px] bg-[var(--paper-50)] px-3.5 py-2.5 shadow-[inset_0_0_0_1px_var(--blue-line)]">
+                    <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px]">
+                      <span className="rounded-[4px] bg-[var(--blue-tint)] px-1.5 py-[1px] font-semibold text-[var(--blue)]">真题高频核心义</span>
+                      {entry.n ? <span className="text-[var(--ink-500)]">考过 {entry.n} 套真题</span> : null}
+                    </div>
+                    <div className="text-[16.5px] font-medium leading-[1.6] text-[var(--ink)]">{entry.k}</div>
+                  </div>
+                )}
+                <div>
+                  {entry.k && <div className="mb-1 text-[12px] font-medium text-[var(--ink-500)]">完整词典义项</div>}
+                  <DefinitionLines lines={translationLines(entry)} />
+                </div>
                 <MemoryLine card={card} next={grade !== null && intervals ? intervals[grade] : null} />
                 {roots && <RootLine info={roots} />}
                 <MemoryTree word={item.word} memory={memory} compact hideFormula />
                 <Forms entry={entry} />
               </div>
             )}
-            <WordContext word={item.word} sources={sources ?? []} />
+            <WordContext word={item.word} sources={sources ?? []} entry={entry} />
           </div>
         )}
       </div>

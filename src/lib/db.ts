@@ -13,6 +13,8 @@ export interface VocabSource {
   paperTitle: string;
   sentence: string;
   addedAt: number;
+  /** 加入生词本时该词在这句真题里的具体语境考义（如 "vt. 应对，处理"） */
+  sense?: string;
   /** 出处句的译文：卷子的译文层里没有时让模型翻的，存下来下次不用再翻 */
   zh?: string;
 }

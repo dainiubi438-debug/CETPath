@@ -6,7 +6,7 @@ import * as G from "@/grasso";
 import { db, type AttemptMode, type AttemptRow } from "@/lib/db";
 import { updateAttempt } from "@/lib/attempts";
 import { AgentPanel, type AgentThread } from "./AgentPanel";
-import { phonetic, translationLines } from "@/lib/dict";
+import { coreLines, phonetic } from "@/lib/dict";
 import { SenseLine } from "@/components/WordPopover";
 import { removeFromVocab } from "@/lib/learning";
 import { kindName, type Paper, type Question, type Section } from "@/lib/papers";
@@ -327,6 +327,7 @@ function PaperVocab({ paper, seen }: { paper: Paper; seen: string[] }) {
   }
   const row = (v: (typeof list)[number]) => {
         const e = entries.get(v.word);
+        const paperSense = v.sources.find((s) => s.paperId === paper.id)?.sense?.trim();
         return (
           <div key={v.word} className="group flex items-start gap-1 rounded-[10px] px-2.5 py-2 hover:bg-[var(--fill-quiet)]">
             <div className="min-w-0 flex-1">
@@ -334,7 +335,14 @@ function PaperVocab({ paper, seen }: { paper: Paper; seen: string[] }) {
                 <span className="serif text-[16px] font-semibold">{e?.w ?? v.word}</span>
                 {e && phonetic(e) && <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-500)]">{phonetic(e)}</span>}
               </div>
-              {e && <SenseLine lines={translationLines(e)} className="mt-0.5" />}
+              {paperSense ? (
+                <div className="mt-0.5 flex min-w-0 items-baseline gap-1.5 text-[13.5px] text-[var(--ink)]">
+                  <span className="flex-none rounded-[4px] bg-[var(--blue-tint)] px-1 py-px text-[11px] font-semibold text-[var(--blue)]">本句</span>
+                  <span className="min-w-0 truncate">{paperSense}</span>
+                </div>
+              ) : (
+                e && <SenseLine lines={coreLines(e)} className="mt-0.5" />
+              )}
             </div>
             <button type="button" onClick={() => speak(v.word)} className="gr-iconbtn size-8 opacity-0 group-hover:opacity-100 touch-show" aria-label="发音">
               <SpeakerHigh className="size-4" />

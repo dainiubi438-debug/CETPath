@@ -1201,10 +1201,11 @@ function SingleVocabCard({
       await removeFromVocab(lem);
       return;
     }
-    const glossParts = [c.here ? `${c.pos ? `${c.pos} ` : ""}${c.here}` : "", c.back ?? ""].filter(Boolean);
+    const hereSense = c.here ? `${c.pos ? `${c.pos} ` : ""}${c.here}` : "";
+    const glossParts = [hereSense, c.back ?? ""].filter(Boolean);
     await addToVocab(
       lem,
-      paper && c.example ? { paperId: paper.id, paperTitle: paper.title, sentence: c.example } : undefined,
+      paper && c.example ? { paperId: paper.id, paperTitle: paper.title, sentence: c.example, ...(hereSense ? { sense: hereSense } : {}) } : undefined,
       glossParts.length ? { w: plain, p: c.phonetic, t: glossParts.join("\n") } : undefined,
     );
   };

@@ -5,11 +5,20 @@ export interface DictEntry {
   w: string;
   p?: string; // 音标
   t: string; // 中文释义，多行
+  /** 真题高频核心释义（由全站真题解析词表与全文句译统计提炼，如 "vt. 应对，处理；n. 演讲，住址"） */
+  k?: string;
+  /** 在本站多少套真题中真实出现过 */
+  n?: number;
   tags?: string[];
   c?: number; // 柯林斯星级
   o?: 1; // 牛津核心词
   f?: number; // 词频排名
   x?: string; // 词形变化，如 p:went/d:gone/i:going/3:goes
+}
+
+export interface CoreMeaningItem {
+  m: string;
+  n?: number;
 }
 
 export interface LookupResult {
@@ -54,6 +63,19 @@ function loadShard(s: string) {
   return p;
 }
 
+let corePromise: Promise<Record<string, CoreMeaningItem>> | null = null;
+export function loadCore(): Promise<Record<string, CoreMeaningItem>> {
+  if (!corePromise) {
+    corePromise = getJson<Record<string, CoreMeaningItem>>("/dict-core.json")
+      .catch(() => getJson<Record<string, CoreMeaningItem>>("/dict/core.json"))
+      .catch(() => {
+        corePromise = null;
+        return {};
+      });
+  }
+  return corePromise;
+}
+
 export function loadLemma() {
   if (!lemmaPromise) {
     lemmaPromise = getJson<Record<string, string>>("/dict/lemma.json");
@@ -64,15 +86,22 @@ export function loadLemma() {
 
 export async function getEntry(word: string): Promise<DictEntry | undefined> {
   const key = word.toLowerCase();
-  const shard = await loadShard(shardOf(key));
-  const v = await db.vocab.get(key);
+  const [shard, coreMap, v] = await Promise.all([loadShard(shardOf(key)), loadCore(), db.vocab.get(key)]);
   // 离线词典里没有的短语、在线查到的词：加入生词本时存了释义（生词本、复习、考场的生词面板都走这里）
-  const base = shard[key] ?? v?.gloss;
+  const rawBase = shard[key] ?? v?.gloss;
+  const core = coreMap[key];
+  const savedSenses = v?.sources.map((s) => s.sense?.trim()).filter((x): x is string => Boolean(x)) ?? [];
+  const uniqSaved = [...new Set(savedSenses)];
   const own = v?.meaning?.trim();
+  if (!rawBase && !own && !core && !uniqSaved.length) return undefined;
+  const base: DictEntry = {
+    ...(rawBase ?? { w: v?.word ?? word, t: own ?? core?.m ?? uniqSaved.join("；") }),
+    ...(core ? { k: core.m, n: core.n } : uniqSaved.length ? { k: uniqSaved.slice(0, 2).join("；") } : {}),
+  };
   if (!own) return base;
   const mine = own.split("\n").map((l) => l.trim()).filter(Boolean);
-  const rest = base ? translationLines(base).filter((l) => !mine.includes(l)) : [];
-  return { ...(base ?? { w: v!.word }), t: [...mine, ...rest].join("\n") };
+  const rest = rawBase ? translationLines(rawBase).filter((l) => !mine.includes(l)) : [];
+  return { ...base, k: mine.join("；"), t: [...mine, ...rest].join("\n") };
 }
 
 const FORM_NAMES: Record<string, string> = {
@@ -201,8 +230,16 @@ export function translationLines(entry: DictEntry): string[] {
   return entry.t.split("\n").filter(Boolean);
 }
 
+/** 优先返回真题高频核心释义；若无则回退词典前 max 行 */
 export function shortTranslation(entry: DictEntry, max = 2): string {
+  if (entry.k) return entry.k;
   return translationLines(entry).slice(0, max).join("；");
+}
+
+/** 优先按词性分行返回真题高频核心释义；若无则回退词典前 max 行 */
+export function coreLines(entry: DictEntry, max = 2): string[] {
+  if (entry.k) return entry.k.split(/[；;\n]\s*/).filter(Boolean);
+  return translationLines(entry).slice(0, max);
 }
 
 export function phonetic(entry: DictEntry): string | undefined {
@@ -244,7 +281,12 @@ const bookCache = new Map<string, Promise<DictEntry[]>>();
 export function loadBook(id: string): Promise<DictEntry[]> {
   let p = bookCache.get(id);
   if (!p) {
-    p = getJson<DictEntry[]>(`/dict/books/${id}.json`);
+    p = Promise.all([getJson<DictEntry[]>(`/dict/books/${id}.json`), loadCore()]).then(([list, coreMap]) =>
+      list.map((e) => {
+        const c = coreMap[e.w.toLowerCase()];
+        return c ? { ...e, k: c.m, n: c.n } : e;
+      }),
+    );
     p.catch(() => bookCache.delete(id));
     bookCache.set(id, p);
   }
@@ -252,7 +294,7 @@ export function loadBook(id: string): Promise<DictEntry[]> {
 }
 
 /**
- * 卷子打开后在后台把查词要用的文件先取进缓存：词形表、短语表，再按卷面单词首字母出现多少依次取词典分片和词根分片。
+ * 卷子打开后在后台把查词要用的文件先取进缓存：词形表、真题核心释义、短语表，再按卷面单词首字母出现多少依次取词典分片和词根分片。
  * 只下载不解析（进 Service Worker / 浏览器缓存），点词时就不用现等网络。一个接一个取，不和原卷抢带宽
  */
 export async function warmDict(words: string[], signal: AbortSignal) {
@@ -262,7 +304,7 @@ export async function warmDict(words: string[], signal: AbortSignal) {
     if (s !== "_") count.set(s, (count.get(s) ?? 0) + 1);
   }
   const letters = [...count].sort((a, b) => b[1] - a[1]).map(([s]) => s);
-  const urls = ["/dict/lemma.json", "/dict/phrases.json", ...letters.flatMap((s) => [`/dict/shards/${s}.json`, `/dict/roots/${s}.json`])];
+  const urls = ["/dict/lemma.json", "/dict-core.json", "/dict/phrases.json", ...letters.flatMap((s) => [`/dict/shards/${s}.json`, `/dict/roots/${s}.json`])];
   for (const u of urls) {
     if (signal.aborted) return;
     // 低优先级：点词、翻页的请求先走

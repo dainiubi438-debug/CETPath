@@ -67,19 +67,41 @@ function newCardRow(word: string, origin: CardRow["origin"], bookId?: string, no
   return { word, origin, bookId, createdAt: now, ...fromCard(createEmptyCard(new Date(now))) };
 }
 
-/** 加入生词本；同一句话不重复记出处。词同时进入记忆卡片 */
+/** 加入生词本；同一句话不重复记出处（若补齐了本句义则更新）。词同时进入记忆卡片 */
 export async function addToVocab(word: string, source?: Omit<VocabSource, "addedAt">, gloss?: DictEntry) {
   const now = Date.now();
   await db.transaction("rw", db.vocab, db.cards, async () => {
     const item = (await db.vocab.get(word)) ?? { word, addedAt: now, sources: [] };
     if (gloss) item.gloss = gloss;
-    if (source && !item.sources.some((s) => s.paperId === source.paperId && s.sentence === source.sentence)) {
-      item.sources.push({ ...source, addedAt: now });
+    if (source) {
+      const existing = item.sources.find((s) => s.paperId === source.paperId && s.sentence === source.sentence);
+      if (!existing) {
+        item.sources.push({ ...source, addedAt: now });
+      } else if (source.sense && !existing.sense) {
+        existing.sense = source.sense;
+      }
     }
     await db.vocab.put(item);
     const card = await db.cards.get(word);
     if (!card) await db.cards.put(newCardRow(word, "vocab", undefined, now));
     else if (card.origin === "book") await db.cards.update(word, { origin: "vocab" });
+  });
+}
+
+/** 补写某条真题出处的本句语境义（例如查词卡异步拿到 AI 本句义后回填） */
+export async function setVocabSourceSense(word: string, paperId: string, sentence: string, sense: string) {
+  const clean = sense.trim().slice(0, 80);
+  if (!clean) return;
+  await db.vocab.where("word").equals(word).modify((it) => {
+    let changed = false;
+    it.sources = it.sources.map((s) => {
+      if (s.paperId === paperId && s.sentence === sentence && s.sense !== clean) {
+        changed = true;
+        return { ...s, sense: clean };
+      }
+      return s;
+    });
+    if (!changed) return;
   });
 }
 

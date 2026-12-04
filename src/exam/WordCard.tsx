@@ -4,8 +4,8 @@ import { BookmarkSimple, BracketsSquare, CaretDown, Check, Lightbulb, Plus, Spar
 import { useAgentEnabled } from "@/lib/agent";
 import { findContextPhrase, getCachedContextPhrase, loadContextPhrases, lookupContextPhraseOnline, normalizePhraseKey, type ContextPhraseFile } from "@/lib/contextPhrases";
 import { db } from "@/lib/db";
-import { lookup, phonetic, TAG_LABELS, translationLines, type LookupResult } from "@/lib/dict";
-import { addToVocab, removeFromVocab } from "@/lib/learning";
+import { coreLines, lookup, phonetic, TAG_LABELS, translationLines, type LookupResult } from "@/lib/dict";
+import { addToVocab, removeFromVocab, setVocabSourceSense } from "@/lib/learning";
 import { addMethod, hasSentenceMethod } from "@/lib/methods";
 import { findPhrases, type PhraseHit } from "@/lib/phrases";
 import { speak } from "@/lib/speech";
@@ -392,6 +392,12 @@ export function WordCard({
   // 点一个词加进来，再点一次去掉；可以跳着选
   const tapToken = (k: number) => setPick((p) => (!p ? [k] : p.includes(k) ? p.filter((x) => x !== k) : [...p, k].sort((a, b) => a - b)));
 
+  // 连字符复合词整体查不到：头上写整个词（gallery-going），下面各部分分别给意思；不给"加入生词本""更多释义"
+  const parts = result?.parts?.length ? result.parts : null;
+  const lines = result && !parts ? translationLines(result.entry) : [];
+  const sense = useContextSense(result && !parts ? hit.word : undefined, lines, hit.sentence, senseTrans, senseOf);
+  const senseStr = sense ? (sense.pos ? `${sense.pos} ${sense.text}` : sense.text) : undefined;
+
   // 离线查不到、在线查到的：生词本存在线的释义
   const onlineMain = (!result || !!result.parts) && !!online?.entry.t;
   // 离线、在线都查不到的也能加，只存词，释义空着
@@ -400,8 +406,13 @@ export function WordCard({
   const toggleVocab = async () => {
     if (!vocabKey) return;
     if (inVocab) await removeFromVocab(vocabKey);
-    else await addToVocab(vocabKey, source ? { ...source, sentence: hit.sentence } : undefined, onlineMain ? online!.entry : undefined);
+    else await addToVocab(vocabKey, source ? { ...source, sentence: hit.sentence, sense: senseStr } : undefined, onlineMain ? online!.entry : undefined);
   };
+  useEffect(() => {
+    if (inVocab && vocabKey && source?.paperId && hit.sentence && senseStr) {
+      void setVocabSourceSense(vocabKey, source.paperId, hit.sentence, senseStr);
+    }
+  }, [inVocab, vocabKey, source?.paperId, hit.sentence, senseStr]);
 
   // 摆位置：卡片绝不强行把点击的词拉到顶部。优先放在能完整放下的那一侧；两边都比卡片矮时放在更宽裕的一侧并让卡片内部滚动；
   // 只有极端矮屏且上下都不足 MIN_H 时，才轻轻挪动刚好腾出 MIN_H 的距离
@@ -524,17 +535,13 @@ export function WordCard({
     };
   }, []);
 
-  // 连字符复合词整体查不到：头上写整个词（gallery-going），下面各部分分别给意思；不给"加入生词本""更多释义"
-  const parts = result?.parts?.length ? result.parts : null;
-  const lines = result && !parts ? translationLines(result.entry) : [];
   const tags = result && !parts ? (result.entry.tags ?? []).map((t) => TAG_LABELS[t] ?? t) : [];
-  const hasMore = lines.length > 3 || tags.length > 0;
+  const hasMore = lines.length > 2 || Boolean(result && !parts && result.entry.k) || tags.length > 0;
   const title = result && !parts ? result.entry.w : onlineMain ? online!.entry.w : (result?.query ?? word);
   const phone = result && !parts ? phonetic(result.entry) : onlineMain ? online!.entry.p : undefined;
   const tokens = ctx?.tokens ?? [];
   const win: [number, number] | null = ctx && tokens.length > 1 ? [Math.max(0, ctx.at - 8), Math.min(tokens.length - 1, ctx.at + 8)] : null;
   const tr = showTrans && hit.sentence ? trans(hit.sentence) : null;
-  const sense = useContextSense(result && !parts ? hit.word : undefined, lines, hit.sentence, senseTrans, senseOf);
   // 短语：这个词在这句里所在的短语（指着这条时卷面上整个短语框出来）。点的是 on、to、as 这类小词时，要的多半是短语：放在词义前面
   const phraseFirst = phrases.length > 0 && FUNCTION_WORDS.has(hit.word.toLowerCase());
   const phraseBox = phrases.length > 0 && !pick && (
@@ -680,7 +687,15 @@ export function WordCard({
                   )}
                 </div>
               ) : (
-                <BriefSenses lines={lines} max={3} className="flex-col !items-start gap-y-0.5" />
+                <div>
+                  {result.entry.k && (
+                    <div className="mb-0.5 flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--ink-500)]">
+                      <span className="rounded-[4px] bg-[var(--paper-100)] px-1.5 py-[1px] font-semibold text-[var(--ink-700)]">真题高频义</span>
+                      {result.entry.n ? <span>考过 {result.entry.n} 套真题</span> : null}
+                    </div>
+                  )}
+                  <BriefSenses lines={coreLines(result.entry, 3)} max={3} className="flex-col !items-start gap-y-0.5" />
+                </div>
               )}
               {roots && !parts && <RootLine info={roots} className="mt-2" />}
             </>

@@ -82,9 +82,8 @@ export default defineConfig({
             options: { cacheName: "speaking-audio", expiration: { maxEntries: 400 }, rangeRequests: true },
           },
           {
-            // 试卷数据、解析、句子译文层、短语语境释义层、卷面单词坐标（.words.json）会重新导入、润色、校正：先用缓存秒开，后台再取新的。
-            // 单词坐标以前落在下面的 CacheFirst 规则里，2026-11-11 按图像校正过的坐标到不了老设备，所以并进这一条
-            urlPattern: ({ url }) => /^\/papers\/((explain|trans|syntax|phrases|gloss)\/[^/]+|[^/]+|pdf\/[^/]+\.words)\.json$/.test(url.pathname),
+            // 试卷数据、解析、句子译文层、短语语境释义层、卷面单词坐标（.words.json）以及真题核心释义库：先用缓存秒开，后台再取新的。
+            urlPattern: ({ url }) => url.pathname === "/dict-core.json" || /^\/papers\/((explain|trans|syntax|phrases|gloss)\/[^/]+|[^/]+|pdf\/[^/]+\.words)\.json$/.test(url.pathname),
             handler: "StaleWhileRevalidate",
             options: { cacheName: "paper-data", expiration: { maxEntries: 400 } },
           },

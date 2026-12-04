@@ -3,6 +3,7 @@ import { CaretDown, Check, Crosshair, Lightbulb, Play, Plus, X } from "@phosphor
 import { useLiveQuery } from "dexie-react-hooks";
 import { addMethod, hasMethod, hasSentenceMethod } from "@/lib/methods";
 import type { ExplainFields, ExplainSource, Question } from "@/lib/papers";
+import { toLemma } from "@/lib/dict";
 import { addToVocab } from "@/lib/learning";
 import { setSetting, useSettings } from "@/lib/settings";
 import { looksLikeEnglishSentence } from "@/lib/syntax";
@@ -236,7 +237,15 @@ function VocabSection({ list, sentence }: { list: { w: string; zh: string }[]; s
             type="button"
             disabled={added}
             onClick={async () => {
-              for (const v of list) await addToVocab(v.w.toLowerCase(), { paperId: ctx.paperId, paperTitle: ctx.paperTitle, sentence: sentence ?? "" });
+              for (const v of list) {
+                const isPhrase = /\s/.test(v.w.trim());
+                const key = isPhrase ? v.w.toLowerCase().replace(/\s+/g, " ").trim() : await toLemma(v.w);
+                await addToVocab(
+                  key,
+                  { paperId: ctx.paperId, paperTitle: ctx.paperTitle, sentence: sentence ?? "", sense: v.zh },
+                  isPhrase ? { w: v.w.trim(), t: v.zh } : undefined,
+                );
+              }
               setAdded(true);
             }}
             className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[13px] font-medium text-[var(--blue)] transition-colors hover:bg-[var(--blue-tint)] disabled:text-[var(--ink-500)] disabled:hover:bg-transparent"
