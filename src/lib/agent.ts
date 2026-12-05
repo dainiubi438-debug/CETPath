@@ -4,7 +4,13 @@ import { getProfile, learningStats, saveProfile } from "./profile";
 import { kindName, type Paper, type PdfWordsPage } from "@/lib/papers";
 
 /** AI 助教：问题经服务器（server/agent_server.py）转发到管理后台配好的模型；长期记忆存在本机 memory 表，每次提问随请求带上 */
-export type ToolCall = { id: string; name: string; args: string };
+export type ToolCall = {
+  id: string;
+  name: string;
+  args: string;
+  /** 接口在这次工具调用上给的扩展字段（规范之外的字段，例如校验用的签名）：回放时原样发回给同一个接口 */
+  ext?: { from: string; fields: Record<string, unknown> };
+};
 /** 对话里的一条：助手可以带工具调用（calls），工具结果是 role: "tool"（label 是给人看的一行） */
 export type ChatMsg = {
   role: "user" | "assistant" | "tool";

@@ -3,6 +3,8 @@
  * 页面里所有 /api/ 请求在浏览器里就地处理。Agent 用学习者自己在设置里填的 OpenAI 兼容接口，
  * 浏览器直接调（Key 只存在本机）；没填就回一段演示回答。系统提示词和工具定义构建时从 server/agent_server.py 导出。
  */
+import { buildTurns, looksLikeSignatureError, pickExt, providerKey } from "./toolCallsCore";
+
 export const IS_PREVIEW = import.meta.env.VITE_PREVIEW === "1";
 
 export type PreviewModel = { base_url: string; api_key: string; model: string };
@@ -54,7 +56,6 @@ function today() {
 }
 
 type Ctx = Record<string, unknown>;
-type Turn = { role: string; content: string; tool_calls?: unknown[]; tool_call_id?: string };
 
 // 下面几段照搬 server/agent_server.py 的同名函数：拼给模型的上下文要和线上一致
 function profileBlock(d: Ctx) {
@@ -189,24 +190,23 @@ function contextBlock(ctx: Ctx, isFollowup = false, lastUser = "") {
   return p.join("\n");
 }
 
-type InCall = { id?: unknown; name?: unknown; args?: unknown };
-function cleanTurns(msgs: unknown): Turn[] {
-  const out: Turn[] = [];
-  for (const m of Array.isArray(msgs) ? (msgs as Record<string, unknown>[]) : []) {
-    if (!m || typeof m.content !== "string") continue;
-    if (m.role === "user") out.push({ role: "user", content: m.content.slice(0, 4000) });
-    else if (m.role === "assistant") {
-      const calls = ((m.tool_calls as InCall[] | undefined) ?? []).filter((c) => typeof c?.id === "string" && typeof c.name === "string");
-      out.push({
-        role: "assistant",
-        content: m.content.slice(0, 4000),
-        ...(calls.length ? { tool_calls: calls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: String(c.args || "{}").slice(0, 6000) } })) } : {}),
-      });
-    } else if (m.role === "tool" && typeof m.tool_call_id === "string") out.push({ role: "tool", tool_call_id: m.tool_call_id, content: m.content.slice(0, 4000) });
+/** 历史消息 → 发给模型的 turns（保留接口给的扩展字段、修掉不合法的工具历史，见 toolCallsCore.ts） */
+const cleanTurns = (msgs: unknown, c?: PreviewModel | null) => buildTurns(msgs, { strict: false, from: providerKey(c?.base_url, c?.model) });
+
+/** 这个模型被接口因为"历史里缺签名"拒绝过：记住，以后回放历史时把没签名的工具轮整轮不发 */
+const STRICT_KEY = "yz-toolcall-strict";
+const strictList = (): string[] => {
+  try {
+    const a = JSON.parse(localStorage.getItem(STRICT_KEY) || "[]") as unknown;
+    return Array.isArray(a) ? a.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
   }
-  while (out.length && out[0].role !== "user") out.shift();
-  return out;
-}
+};
+const rememberStrict = (key: string) => {
+  const a = strictList();
+  if (!a.includes(key)) localStorage.setItem(STRICT_KEY, JSON.stringify([...a, key].slice(-50)));
+};
 
 async function upstream(c: PreviewModel, body: Record<string, unknown>, signal?: AbortSignal | null) {
   let r: Response;
@@ -678,7 +678,7 @@ async function chat(data: Ctx, signal?: AbortSignal | null) {
     });
   }
   const pr = await prompts();
-  const turns = cleanTurns(data.messages);
+  const turns = cleanTurns(data.messages, c);
   if (!turns.length || !["user", "tool"].includes(turns[turns.length - 1].role)) return json(400, { error: "没有问题" });
   const ctx = (data.context && typeof data.context === "object" ? data.context : {}) as Ctx;
   const last = [...turns].reverse().find((t) => t.role === "user")?.content ?? "";
@@ -698,15 +698,25 @@ async function chat(data: Ctx, signal?: AbortSignal | null) {
   const cb = contextBlock(ctx, isFollowup, last);
   if (cb) sys += "\n\n" + cb;
   let r: Response;
+  const key = providerKey(c.base_url, c.model);
+  const strict = strictList().includes(key);
+  const send = (s: boolean) => upstream(c, { messages: [{ role: "system", content: sys }, ...buildTurns(data.messages, { strict: s, from: key })], stream: true, max_tokens: 8000, ...(data.tools ? { tools: pr.tools } : {}) }, signal);
   try {
-    r = await upstream(c, { messages: [{ role: "system", content: sys }, ...turns], stream: true, max_tokens: 8000, ...(data.tools ? { tools: pr.tools } : {}) }, signal);
+    r = await send(strict);
   } catch (e) {
-    return json(502, { error: (e as Error).message });
+    // 接口因为历史里缺签名拒绝了：记住这个模型要校验，去掉没签名的工具轮再试一次
+    if (strict || !looksLikeSignatureError((e as Error).message)) return json(502, { error: (e as Error).message });
+    rememberStrict(key);
+    try {
+      r = await send(true);
+    } catch (e2) {
+      return json(502, { error: (e2 as Error).message });
+    }
   }
   return streamOf(async (push) => {
     const reader = r.body!.getReader();
     const dec = new TextDecoder();
-    const calls = new Map<number, { id: string; name: string; args: string }>();
+    const calls = new Map<number, { id: string; name: string; args: string; ext: Record<string, unknown> }>();
     let buf = "";
     for (;;) {
       const { value, done } = await reader.read();
@@ -719,7 +729,7 @@ async function chat(data: Ctx, signal?: AbortSignal | null) {
         if (!line.startsWith("data:")) continue;
         const payload = line.slice(5).trim();
         if (payload === "[DONE]") continue;
-        let d: { content?: string; reasoning_content?: string; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] };
+        let d: { content?: string; reasoning_content?: string; tool_calls?: ({ index?: number; id?: string; function?: { name?: string; arguments?: string } } & Record<string, unknown>)[] };
         try {
           d = JSON.parse(payload).choices?.[0]?.delta ?? {};
         } catch {
@@ -728,16 +738,17 @@ async function chat(data: Ctx, signal?: AbortSignal | null) {
         if (d.reasoning_content) push({ think: d.reasoning_content });
         for (const tc of d.tool_calls ?? []) {
           const k = tc.index ?? 0;
-          const x = calls.get(k) ?? { id: "", name: "", args: "" };
+          const x = calls.get(k) ?? { id: "", name: "", args: "", ext: {} };
           x.id = tc.id || x.id;
           x.name = x.name || tc.function?.name || "";
           x.args += tc.function?.arguments ?? "";
+          Object.assign(x.ext, pickExt(tc)); // 接口给的扩展字段整条留好，回放时原样发回
           calls.set(k, x);
         }
         if (d.content) push({ t: d.content });
       }
     }
-    const out = [...calls.entries()].sort((a, b) => a[0] - b[0]).filter(([, x]) => x.name).map(([k, x]) => ({ id: x.id || `call_${k}`, name: x.name, args: x.args || "{}" }));
+    const out = [...calls.entries()].sort((a, b) => a[0] - b[0]).filter(([, x]) => x.name).map(([k, x]) => ({ id: x.id || `call_${k}`, name: x.name, args: x.args || "{}", ...(Object.keys(x.ext).length ? { ext: { from: key, fields: x.ext } } : {}) }));
     if (out.length) push({ calls: out });
   });
 }
@@ -801,7 +812,7 @@ async function handle(path: string, body: Ctx, signal?: AbortSignal | null): Pro
       }
     }
     case "/api/agent/remember": {
-      const turns = cleanTurns(body.messages);
+      const turns = cleanTurns(body.messages, c);
       if (!c || !turns.length) return json(200, { profile: null });
       const pr = await prompts();
       const convo = turns.filter((t) => (t.role === "user" || t.role === "assistant") && t.content).map((t) => `${t.role === "user" ? "学习者" : "助教"}：${t.content.slice(0, 1500)}`).join("\n");
